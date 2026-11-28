@@ -21,6 +21,53 @@
   pointer-events: auto;
 }
 
+.hero-info-panel__dismiss {
+  position: absolute;
+  top: .24rem;
+  z-index: 2;
+  display: grid;
+  width: 1.2rem;
+  height: 1.2rem;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 25%);
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(15 15 18 / 76%);
+  cursor: pointer;
+}
+.hero-info-panel__dismiss:hover { background: rgb(220 38 38 / 88%); }
+.hero-info-panel__dismiss:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.hero-info-panel--yellow .hero-info-panel__dismiss,
+.hero-info-panel--blue .hero-info-panel__dismiss { left: .28rem; }
+.hero-info-panel--green .hero-info-panel__dismiss,
+.hero-info-panel--orange .hero-info-panel__dismiss { right: .28rem; }
+.hero-info-panel--yellow .hero-info-panel__heading,
+.hero-info-panel--blue .hero-info-panel__heading { padding-left: 1.35rem; }
+.hero-info-panel--green .hero-info-panel__heading,
+.hero-info-panel--orange .hero-info-panel__heading { padding-right: 1.35rem; }
+
+.hero-info-panels__restore {
+  position: absolute;
+  bottom: 12%;
+  left: 50%;
+  z-index: 3;
+  padding: .42rem .7rem;
+  transform: translateX(-50%);
+  border: 1px solid rgb(255 255 255 / 24%);
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(12 12 16 / 78%);
+  box-shadow: 0 .3rem .9rem rgb(0 0 0 / 35%);
+  font-size: .62rem;
+  font-weight: 850;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.hero-info-panels__restore:hover { border-color: rgb(250 204 21 / 70%); color: #ffe39a; }
+.hero-info-panels__restore:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
 .hero-info-panel::after {
   position: absolute;
   right: 10%;
@@ -148,6 +195,12 @@
   .hero-info-panel__copy h3 { font-size: .58rem; }
   .hero-info-panel__copy p { font-size: .5rem; -webkit-line-clamp: 2; }
   .hero-info-panel__more { font-size: .46rem; }
+  .hero-info-panel__dismiss { top: .18rem; width: 1.35rem; height: 1.35rem; }
+  .hero-info-panel--yellow .hero-info-panel__heading,
+  .hero-info-panel--blue .hero-info-panel__heading { padding-left: 1.5rem; }
+  .hero-info-panel--green .hero-info-panel__heading,
+  .hero-info-panel--orange .hero-info-panel__heading { padding-right: 1.5rem; }
+  .hero-info-panels__restore { bottom: 9%; padding: .48rem .75rem; font-size: .68rem; }
   .hero-info-modal__content { grid-template-columns: 4.8rem minmax(0, 1fr); gap: .7rem; }
   .hero-info-modal__poster { width: 4.8rem; height: 7rem; }
   .hero-info-modal__copy h2 { font-size: .9rem; }

@@ -25,6 +25,19 @@ type PanelItem = {
 };
 
 type FeedPayload = { items?: unknown[] };
+type PanelId = 'yellow' | 'blue' | 'green' | 'orange';
+const HIDDEN_PANELS_SESSION_KEY = 'cinamachat-hidden-hero-info-panels';
+
+function readHiddenPanels(): PanelId[] {
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(HIDDEN_PANELS_SESSION_KEY) || '[]');
+    return Array.isArray(value)
+      ? value.filter((panel): panel is PanelId => ['yellow', 'blue', 'green', 'orange'].includes(panel))
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 const cleanText = (value: unknown) => String(value || '')
   .replace(/<[^>]*>/g, ' ')
@@ -253,12 +266,13 @@ function PanelDetail({ item, onClose, onOpenMovie }: { item: PanelItem; onClose:
   </div>;
 }
 
-function RotatingPanel({ title, subtitle, items, panel, onSelect, emptyDescription }: {
+function RotatingPanel({ title, subtitle, items, panel, onSelect, onDismiss, emptyDescription }: {
   title: string;
   subtitle: string;
   items: PanelItem[];
-  panel: 'yellow' | 'blue' | 'green' | 'orange';
+  panel: PanelId;
   onSelect: (item: PanelItem) => void;
+  onDismiss: (panel: PanelId) => void;
   emptyDescription?: string;
 }) {
   const safeItems = items.length ? items : [{ id: `${panel}-empty`, title, description: emptyDescription || 'زانیارییەکان بە زوویی نوێ دەکرێنەوە.', kind: panel === 'orange' ? 'series' : panel === 'green' ? 'news' : panel === 'blue' ? 'boxoffice' : 'movie' } as PanelItem];
@@ -278,6 +292,10 @@ function RotatingPanel({ title, subtitle, items, panel, onSelect, emptyDescripti
     onFocus={() => setPaused(true)} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPaused(false);
     }}>
+    <button type="button" className="hero-info-panel__dismiss" aria-label={`${title} · داخستن`}
+      title="داخستنی کارتەکە تا کۆتایی ئەم سەردانە" onClick={() => onDismiss(panel)}>
+      <X size={12} aria-hidden="true" />
+    </button>
     <div className="hero-info-panel__heading"><strong>{title}</strong><span>{subtitle}</span></div>
     <button type="button" className="hero-info-panel__body" key={item.id} onClick={() => onSelect(item)}>
       <div className="hero-info-panel__poster">
@@ -312,6 +330,18 @@ export function HeroInfoPanels({ catalog, onOpenMovie }: {
   const [boxOfficeItems, setBoxOfficeItems] = useState<PanelItem[] | null>(null);
   const [seriesNewsItems, setSeriesNewsItems] = useState<PanelItem[] | null>(null);
   const [selected, setSelected] = useState<PanelItem | null>(null);
+  const [hiddenPanels, setHiddenPanels] = useState<PanelId[]>(readHiddenPanels);
+
+  const dismissPanel = (panel: PanelId) => {
+    const next = Array.from(new Set([...hiddenPanels, panel]));
+    setHiddenPanels(next);
+    try { sessionStorage.setItem(HIDDEN_PANELS_SESSION_KEY, JSON.stringify(next)); } catch { /* Keep the current view dismissible if storage is unavailable. */ }
+  };
+
+  const restorePanels = () => {
+    try { sessionStorage.removeItem(HIDDEN_PANELS_SESSION_KEY); } catch { /* The in-memory state is enough for this page. */ }
+    setHiddenPanels([]);
+  };
 
   useEffect(() => {
     let active = true;
@@ -345,12 +375,17 @@ export function HeroInfoPanels({ catalog, onOpenMovie }: {
 
   return <>
     <div className="hero-info-panels" aria-label="زانیارییە سەرەکییەکانی سینەماچات">
-      <RotatingPanel panel="yellow" title="وەسفی فیلمەکان" subtitle="FILMS" items={movieItems} onSelect={setSelected} />
-      <RotatingPanel panel="blue" title="بۆکس ئۆفیس · TOP 10" subtitle="BOX OFFICE" items={boxOfficeItems || movieItems} onSelect={setSelected} />
-      <RotatingPanel panel="green" title="هەواڵی فیلم و ئەکتەر" subtitle="هەواڵی ڕۆژ" items={newsItems || fallbackNews} onSelect={setSelected} />
-      <RotatingPanel panel="orange" title="تۆپ ١٠ی زنجیرە نوێکان" subtitle="TOP SERIES · دەرەکی" items={seriesNewsItems || []}
+      {!hiddenPanels.includes('yellow') && <RotatingPanel panel="yellow" title="وەسفی فیلمەکان" subtitle="FILMS" items={movieItems} onSelect={setSelected} onDismiss={dismissPanel} />}
+      {!hiddenPanels.includes('blue') && <RotatingPanel panel="blue" title="بۆکس ئۆفیس · TOP 10" subtitle="BOX OFFICE" items={boxOfficeItems || movieItems} onSelect={setSelected} onDismiss={dismissPanel} />}
+      {!hiddenPanels.includes('green') && <RotatingPanel panel="green" title="هەواڵی فیلم و ئەکتەر" subtitle="هەواڵی ڕۆژ" items={newsItems || fallbackNews} onSelect={setSelected} onDismiss={dismissPanel} />}
+      {!hiddenPanels.includes('orange') && <RotatingPanel
+        panel="orange" title="تۆپ ١٠ی زنجیرە نوێکان" subtitle="TOP SERIES · دەرەکی"
+        items={seriesNewsItems || []} onSelect={setSelected} onDismiss={dismissPanel}
         emptyDescription="تەنها زنجیرە و درامای دەرەکیی ترێند لە سەرچاوە فەرمییەکان پیشان دەدرێت؛ کاتالۆگی ناوخۆی سایت لێرەدا نییە."
-        onSelect={setSelected} />
+      />}
+      {hiddenPanels.length > 0 && <button type="button" className="hero-info-panels__restore" onClick={restorePanels}>
+        پیشاندانی کارتەکان <span dir="ltr">({4 - hiddenPanels.length}/4)</span>
+      </button>}
     </div>
     {selected && <PanelDetail item={selected} onClose={() => setSelected(null)} onOpenMovie={onOpenMovie} />}
   </>;
