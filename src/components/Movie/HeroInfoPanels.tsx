@@ -13,6 +13,7 @@ type PanelItem = {
   description: string;
   englishTitle?: string;
   englishDescription?: string;
+  sourceLanguage?: string;
   image?: string;
   year?: string | number;
   rank?: number;
@@ -25,6 +26,7 @@ type PanelItem = {
 };
 
 type FeedPayload = { items?: unknown[] };
+type NewsLanguage = 'ckb' | 'en' | 'ar' | 'source';
 type PanelId = 'yellow' | 'blue' | 'green' | 'orange';
 
 const cleanText = (value: unknown) => String(value || '')
@@ -119,6 +121,7 @@ function remoteNewsItems(payload: unknown): PanelItem[] {
       id: String(item.id || `news-${index}`), title, description,
       englishTitle: englishTitle || undefined,
       englishDescription: englishDescription || undefined,
+      sourceLanguage: cleanText(item.language || item.sourceLanguage) || 'en',
       image: safeRemoteUrl(item.image), link, source: cleanText(item.source) || 'سەرچاوەی فەرمی',
       publishedAt: cleanText(item.publishedAt), kind: 'news' as const,
     }];
@@ -151,6 +154,7 @@ function remoteSeriesItems(payload: unknown): PanelItem[] {
       description,
       englishTitle: originalTitle || undefined,
       englishDescription: cleanText(item.description) || undefined,
+      sourceLanguage: cleanText(item.language || item.sourceLanguage) || 'en',
       image: safeRemoteUrl(item.image),
       rank: Number(item.rank) || index + 1,
       source: [region, cleanText(item.source)].filter(Boolean).join(' · ') || 'سەرچاوەی فەرمی دەرەکی',
@@ -202,7 +206,30 @@ function PanelIcon({ kind }: { kind: PanelKind }) {
 }
 
 function PanelDetail({ item, onClose, onOpenMovie }: { item: PanelItem; onClose: () => void; onOpenMovie?: (movie: Movie) => void }) {
-  const [showEnglish, setShowEnglish] = useState(false);
+  const [newsLanguage, setNewsLanguage] = useState<NewsLanguage>('ckb');
+  const [newsTranslations, setNewsTranslations] = useState<{ ckb?: string; ar?: string }>({});
+  const [translationStatus, setTranslationStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const newsBody = item.kind === 'news' || item.kind === 'series';
+  const sourceLanguage = item.sourceLanguage || 'en';
+  const sourceBody = item.englishDescription || item.description;
+
+  useEffect(() => {
+    if (!newsBody || newsLanguage === 'en' || newsLanguage === 'source' || newsTranslations[newsLanguage]) return;
+    const controller = new AbortController();
+    setTranslationStatus('loading');
+    fetch(resolveApiUrl('/api/entertainment-news/translate'), {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newsId: item.id, sourceType: item.kind, targetLanguage: newsLanguage }),
+      signal: controller.signal,
+    }).then(async response => {
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || typeof payload.translation !== 'string') throw new Error('Translation unavailable');
+      setNewsTranslations(current => ({ ...current, [newsLanguage]: payload.translation }));
+      setTranslationStatus('idle');
+    }).catch(() => { if (!controller.signal.aborted) setTranslationStatus('error'); });
+    return () => controller.abort();
+  }, [item.id, item.kind, newsBody, newsLanguage, newsTranslations]);
   const movie = item.movie;
   const movieMeta = movie ? [
     movie.quality,
@@ -228,18 +255,29 @@ function PanelDetail({ item, onClose, onOpenMovie }: { item: PanelItem; onClose:
             {item.publishedAt && <span><CalendarDays size={13} /> {formatDate(item.publishedAt)}</span>}
             {item.kind === 'boxoffice' && item.weekendGross && <span><bdi dir="ltr">{item.weekendGross}</bdi> · بڕی بۆکس ئۆفیس</span>}
           </div>
-          <p>{item.description}</p>
+          {newsBody ? <>
+            <label className="hero-info-modal__language-label" htmlFor="hero-news-language">زمانی دەق</label>
+            <select id="hero-news-language" className="hero-info-modal__language-select" value={newsLanguage}
+              onChange={event => setNewsLanguage(event.target.value as NewsLanguage)}>
+              <option value="ckb">کوردیی سۆرانی</option>
+              <option value="en">English</option>
+              <option value="ar">العربية</option>
+              <option value="source">زمانی سەرچاوە ({sourceLanguage.toUpperCase()})</option>
+            </select>
+            <div className="hero-info-modal__news-body" dir={newsLanguage === 'en' || newsLanguage === 'source' ? 'ltr' : 'rtl'}
+              lang={newsLanguage === 'source' ? sourceLanguage : newsLanguage}>
+              <p>{newsLanguage === 'en' || newsLanguage === 'source' ? sourceBody
+                : newsTranslations[newsLanguage] || (newsLanguage === 'ckb' ? item.description : '')}</p>
+              {translationStatus === 'loading' && <small role="status">وەرگێڕان ئامادە دەکرێت…</small>}
+              {translationStatus === 'error' && <small role="status">وەرگێڕان بەردەست نییە؛ دەقی سەرچاوە لە هەڵبژاردەی English یان زمانی سەرچاوە ببینە.</small>}
+            </div>
+          </> : <p>{item.description}</p>}
           {movieMeta.length > 0 && <div className="hero-info-modal__movie-meta">{movieMeta.map(value => <span key={value}>{value}</span>)}</div>}
           {movie?.tags?.length ? <div className="hero-info-modal__tags">{movie.tags.slice(0, 8).map(tag => <span key={tag}>{cleanText(tag)}</span>)}</div> : null}
-          {(item.englishTitle || item.englishDescription) && <>
-            <button type="button" className="hero-info-modal__language-toggle" onClick={() => setShowEnglish(value => !value)}>
-              {showEnglish ? 'پیشاندانی دەقی کوردی' : 'بینینی دەقی ئینگلیزی'}
-            </button>
-            {showEnglish && <div className="hero-info-modal__english" dir="ltr" lang="en">
+          {!newsBody && (item.englishTitle || item.englishDescription) && <div className="hero-info-modal__english" dir="ltr" lang="en">
               {item.englishTitle && <h3>{item.englishTitle}</h3>}
               {item.englishDescription && <p>{item.englishDescription}</p>}
-            </div>}
-          </>}
+          </div>}
           <div className="hero-info-modal__actions">
             {item.movie && onOpenMovie && <button type="button" onClick={() => { onClose(); onOpenMovie(item.movie!); }}>
               <Play size={14} fill="currentColor" /> {item.kind === 'series' ? 'سەیرکردنی زنجیرە' : 'سەیرکردنی فیلم'}

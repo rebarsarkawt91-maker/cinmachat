@@ -164,6 +164,11 @@
 .hero-info-modal__tags span { color: #fed7aa; border-color: rgb(251 146 60 / 28%); }
 .hero-info-modal__language-toggle { margin-top: .7rem; padding: .34rem .55rem; border: 1px solid rgb(147 197 253 / 35%); border-radius: .45rem; color: #bfdbfe; background: rgb(59 130 246 / 12%); font-size: .64rem; font-weight: 900; cursor: pointer; }
 .hero-info-modal__language-toggle:hover { background: rgb(59 130 246 / 22%); }
+.hero-info-modal__language-label { display: inline-block; margin: .7rem .45rem 0 0; color: rgb(255 255 255 / 72%); font-size: .65rem; font-weight: 800; }
+.hero-info-modal__language-select { max-width: 100%; margin-top: .65rem; padding: .38rem .55rem; border: 1px solid rgb(147 197 253 / 35%); border-radius: .45rem; color: #fff; background: #17151b; font: inherit; font-size: .68rem; }
+.hero-info-modal__news-body { margin-top: .55rem; padding: .62rem .7rem; border: 1px solid rgb(255 255 255 / 12%); border-radius: .55rem; background: rgb(0 0 0 / 24%); text-align: start; unicode-bidi: plaintext; }
+.hero-info-modal__news-body p { margin: 0; color: rgb(255 237 232 / 88%); font-size: .75rem; line-height: 1.8; white-space: pre-wrap; }
+.hero-info-modal__news-body small { display: block; margin-top: .45rem; color: #fcd34d; font-size: .64rem; line-height: 1.5; }
 .hero-info-modal__english { margin-top: .65rem; padding: .62rem .7rem; border: 1px solid rgb(255 255 255 / 12%); border-radius: .55rem; background: rgb(0 0 0 / 24%); text-align: left; }
 .hero-info-modal__english h3 { margin: 0; color: rgb(255 255 255 / 90%); font-size: .72rem; line-height: 1.45; }
 .hero-info-modal__english p { margin: .4rem 0 0; color: rgb(255 255 255 / 70%); font-size: .68rem; line-height: 1.6; }
