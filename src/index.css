@@ -783,3 +783,92 @@ video {
     transform: none;
   }
   }
+
+
+
+
+/* Fill the theater screen on portrait phones without changing desktop or landscape layouts. */
+
+@media (max-width: 767px) and (orientation: portrait) {
+  
+  .cinema-theater-stage {
+    
+    left: 3%;
+    
+    top: 10%;
+    
+    width: 94%;
+    
+    height: 50%;
+    
+    aspect-ratio: auto;
+    
+    transform: none;
+    
+  }
+  
+
+  
+  /* Keep a true 16:9 video canvas at the stage height, cropping its sides
+  
+     inside the portrait screen instead of leaving empty letterbox bands. */
+  
+  .cinema-theater-stage .cinema-theater-video #hero-yt-player {
+    
+    position: absolute;
+    
+    inset: 0 auto 0 50%;
+    
+    width: 177.78% !important;
+    
+    height: 100% !important;
+    
+    transform: translateX(-50%);
+    
+  }
+  
+
+  
+  .cinema-theater-stage .cinema-theater-video iframe {
+    
+    position: absolute !important;
+    
+    inset: 0 !important;
+    
+    width: 100% !important;
+    
+    height: 100% !important;
+    
+    transform: none !important;
+    
+  }
+  
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
