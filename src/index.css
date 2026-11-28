@@ -482,6 +482,18 @@ iframe#streaming-player[data-provider-interactive="true"] {
   .site-visitor-badge__row strong { font-size: .5rem; }
   .drama-hero-carousel__arrow { width: 1.7rem; height: 1.7rem; font-size: 1.25rem; }
 }
+/* Keep the hero trailer screen widescreen on portrait phones. The desktop and
+   landscape-mobile theater proportions remain unchanged. */
+@media (max-width: 767px) and (orientation: portrait) {
+  .cinema-theater-stage {
+    left: 50%;
+    top: 15%;
+    width: 82%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    transform: translateX(-50%);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .drama-hero-carousel__card { transition: none !important; }
 }
@@ -759,4 +771,4 @@ video {
   .cinema-player-brand__message {
     transform: none;
   }
-}
+  }
