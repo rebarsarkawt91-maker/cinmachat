@@ -872,3 +872,6 @@ video {
 
 
 
+
+
+@media (max-width:767px) and (orientation:portrait){.cinema-theater-stage .cinema-theater-video #hero-yt-player{inset:0!important;width:100%!important;height:100%!important;transform:scale(1.82)!important;transform-origin:center center!important}}
