@@ -26,18 +26,6 @@ type PanelItem = {
 
 type FeedPayload = { items?: unknown[] };
 type PanelId = 'yellow' | 'blue' | 'green' | 'orange';
-const HIDDEN_PANELS_SESSION_KEY = 'cinamachat-hidden-hero-info-panels';
-
-function readHiddenPanels(): PanelId[] {
-  try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(HIDDEN_PANELS_SESSION_KEY) || '[]');
-    return Array.isArray(value)
-      ? value.filter((panel): panel is PanelId => ['yellow', 'blue', 'green', 'orange'].includes(panel))
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 const cleanText = (value: unknown) => String(value || '')
   .replace(/<[^>]*>/g, ' ')
@@ -330,16 +318,15 @@ export function HeroInfoPanels({ catalog, onOpenMovie }: {
   const [boxOfficeItems, setBoxOfficeItems] = useState<PanelItem[] | null>(null);
   const [seriesNewsItems, setSeriesNewsItems] = useState<PanelItem[] | null>(null);
   const [selected, setSelected] = useState<PanelItem | null>(null);
-  const [hiddenPanels, setHiddenPanels] = useState<PanelId[]>(readHiddenPanels);
+  // Dismissal is temporary: reloading the page restores every information card.
+  const [hiddenPanels, setHiddenPanels] = useState<PanelId[]>([]);
 
   const dismissPanel = (panel: PanelId) => {
     const next = Array.from(new Set([...hiddenPanels, panel]));
     setHiddenPanels(next);
-    try { sessionStorage.setItem(HIDDEN_PANELS_SESSION_KEY, JSON.stringify(next)); } catch { /* Keep the current view dismissible if storage is unavailable. */ }
   };
 
   const restorePanels = () => {
-    try { sessionStorage.removeItem(HIDDEN_PANELS_SESSION_KEY); } catch { /* The in-memory state is enough for this page. */ }
     setHiddenPanels([]);
   };
 
