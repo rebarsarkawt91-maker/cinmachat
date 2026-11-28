@@ -494,6 +494,17 @@ iframe#streaming-player[data-provider-interactive="true"] {
     transform: translateX(-50%);
   }
 }
+/* On short landscape phones, enlarge the projected video area to cover the
+   exposed side curtains and top/bottom strips without changing portrait or
+   desktop layouts. */
+@media (max-width: 1024px) and (max-height: 600px) and (orientation: landscape) {
+  .cinema-theater-stage {
+    left: 15%;
+    top: 6%;
+    width: 70%;
+    height: 62%;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .drama-hero-carousel__card { transition: none !important; }
 }
