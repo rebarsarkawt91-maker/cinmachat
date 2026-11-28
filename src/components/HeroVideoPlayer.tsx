@@ -626,9 +626,7 @@ const HeroVideoPlayer: React.FC<{
     safePlayerCall(target, "unloadModule", "captions");
   };
 
-  const handleHeroTap = () => {
-    userUnmute();
-  };
+  const handleHeroTap = () => { if (awaitingPlayGesture) userUnmute(); else togglePlayPause(); };
 
   const toggleCaptions = () => {
     const next = !ccEnabled;
