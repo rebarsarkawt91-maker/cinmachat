@@ -64,6 +64,19 @@ import { PushService } from './features/push/service';
 import { registerPushRoutes } from './features/push/routes';
 import { FirestorePushStore } from './features/push/store';
 import { ensureVapidConfig, webPushSenderAdapter } from './features/push/config';
+import { createSocialAdapters, createYouTubeAdapterForRefreshToken } from './features/social-publishing/adapters';
+import { createSocialAccountProviders, readSocialConnectionOrigin } from './features/social-publishing/connectionProviders';
+import { preserveSocialConnectionInput, registerSocialConnectionRoutes, registerSocialOAuthCallback } from './features/social-publishing/connectionRoutes';
+import { FirestoreSocialConnectionStore } from './features/social-publishing/connectionStore';
+import { SocialConnections } from './features/social-publishing/connections';
+import { registerSocialPublishingRoutes } from './features/social-publishing/routes';
+import { catalogCardImage } from './features/social-publishing/catalogCardMedia';
+import { FirestoreSocialAutomationSettingsStore, isWithinSocialScheduleWindow, registerSocialAutomationSettingsRoutes } from './features/social-publishing/settings';
+import { baghdadDayKey, DailySocialAutomationEngine, FirestoreDailyAutomationRunStore, VERIFIED_OFFICIAL_NEWS_HOSTS } from './features/social-publishing/dailyAutomation';
+import { WeeklySocialAutomationEngine } from './features/social-publishing/weeklyAutomation';
+import { createWebsiteNewsProvider } from './features/social-publishing/websiteNews';
+import { SocialPublishingService } from './features/social-publishing/service';
+import { FirestoreSocialPublicationStore } from './features/social-publishing/store';
 import * as XLSX from 'xlsx';
 import {
   WatchCallStore,
@@ -106,7 +119,65 @@ import admin from 'firebase-admin';
 // missing-credential or token-verification error.
 // ---------------------------------------------------------------------------
 const FIREBASE_ADMIN_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0240212572';
-const FIREBASE_AUTH_EMULATOR_EXPLICIT = !!process.env.FIREBASE_AUTH_EMULATOR_HOST;
+const FIREBASE_AUTH_EMULATOR_HOST = String(process.env.FIREBASE_AUTH_EMULATOR_HOST || '').trim();
+const FIRESTORE_EMULATOR_HOST = String(process.env.FIRESTORE_EMULATOR_HOST || '').trim();
+const FIREBASE_AUTH_EMULATOR_EXPLICIT = FIREBASE_AUTH_EMULATOR_HOST.length > 0;
+const FIREBASE_EMULATOR_SAFE_MODE =
+  process.env.CINEMACHAT_STAGING === '1' ||
+  process.env.CINEMACHAT_TEST === '1' ||
+  process.env.NODE_ENV === 'test';
+
+const isLoopbackEmulatorEndpoint = (value: string): boolean => {
+  const raw = String(value || '').trim();
+  if (!/:\d+$/.test(raw)) return false;
+  const host = raw.startsWith('[')
+    ? raw.slice(1, raw.indexOf(']'))
+    : raw.replace(/:\d+$/, '');
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+};
+
+const hasFirebaseServiceCredentials = [
+  'FIREBASE_SERVICE_ACCOUNT',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+  'FIREBASE_CLIENT_EMAIL',
+  'FIREBASE_PRIVATE_KEY',
+].some((key) => String(process.env[key] || '').trim().length > 0);
+
+const assertFirebaseEmulatorSafety = (): void => {
+  if (!FIREBASE_EMULATOR_SAFE_MODE) return;
+
+  const projectIsDemo = /^demo-[a-z0-9][a-z0-9-]*$/i.test(FIREBASE_ADMIN_PROJECT_ID);
+  if (!projectIsDemo) {
+    throw new Error(
+      `[Firebase Safety] Refusing ${process.env.NODE_ENV || 'staging'} startup: ` +
+        `FIREBASE_PROJECT_ID must be a demo project (demo-...), received "${FIREBASE_ADMIN_PROJECT_ID}".`,
+    );
+  }
+  if (!isLoopbackEmulatorEndpoint(FIREBASE_AUTH_EMULATOR_HOST)) {
+    throw new Error(
+      '[Firebase Safety] Refusing staging/test startup: FIREBASE_AUTH_EMULATOR_HOST must be an explicit loopback host:port.',
+    );
+  }
+  if (!isLoopbackEmulatorEndpoint(FIRESTORE_EMULATOR_HOST)) {
+    throw new Error(
+      '[Firebase Safety] Refusing staging/test startup: FIRESTORE_EMULATOR_HOST must be an explicit loopback host:port.',
+    );
+  }
+  if (hasFirebaseServiceCredentials) {
+    throw new Error(
+      '[Firebase Safety] Refusing staging/test startup while production Firebase credentials are present. ' +
+        'Unset service-account credentials and use only the local emulators.',
+    );
+  }
+  console.log(
+    `[Firebase Safety] Emulator-only mode: project=${FIREBASE_ADMIN_PROJECT_ID}, ` +
+      `auth=${FIREBASE_AUTH_EMULATOR_HOST}, firestore=${FIRESTORE_EMULATOR_HOST}`,
+  );
+};
+
+// This runs before database loading or server startup so an unsafe staging/test
+// process cannot make a Firebase request and then fail later in initialization.
+assertFirebaseEmulatorSafety();
 
 let firebaseAdminInitialized = false;
 let firebaseAdminApp: admin.app.App | null = null;
@@ -4296,6 +4367,36 @@ async function startServer() {
   console.log('==================================================');
 
   const app = express();
+  const productionSocialConnections = process.env.NODE_ENV === 'production' &&
+    process.env.CINAMACHAT_TEST !== '1' && process.env.CINAMACHAT_STAGING !== '1' &&
+    !FIREBASE_EMULATOR_SAFE_MODE && !FIREBASE_AUTH_EMULATOR_EXPLICIT &&
+    !process.env.FIRESTORE_EMULATOR_HOST && !FIREBASE_ADMIN_PROJECT_ID.startsWith('demo-');
+  // YouTube remains paused until its separate setup is reviewed. Enabling it
+  // now requires an explicit unpause value in addition to the existing gate.
+  const youtubeOAuthEnabled = productionSocialConnections && process.env.SECTION23_YOUTUBE_OAUTH_ENABLED === 'true' &&
+    process.env.SECTION23_YOUTUBE_OAUTH_PAUSED === 'false';
+  const metaOAuthEnabled = productionSocialConnections && process.env.SECTION23_META_OAUTH_ENABLED === 'true';
+  const telegramConnectionEnabled = productionSocialConnections && process.env.SECTION23_TELEGRAM_CONNECTION_ENABLED === 'true';
+  const socialConnectionOrigin = readSocialConnectionOrigin(
+    process.env.SOCIAL_CONNECTIONS_ORIGIN,
+    process.env.NODE_ENV === 'production',
+  );
+  const socialConnections = new SocialConnections({
+    origin: socialConnectionOrigin,
+    encryptionKey: process.env.SOCIAL_CONNECTIONS_ENCRYPTION_KEY,
+    store: new FirestoreSocialConnectionStore(initializeFirebaseAdmin),
+    providers: createSocialAccountProviders({
+      env: process.env,
+      origin: socialConnectionOrigin,
+      outboundAllowed: productionSocialConnections,
+      enabledPlatforms: {
+        facebook: metaOAuthEnabled && process.env.SECTION23_FACEBOOK_OAUTH_ENABLED === 'true',
+        instagram: metaOAuthEnabled && process.env.SECTION23_INSTAGRAM_OAUTH_ENABLED === 'true',
+        telegram: telegramConnectionEnabled,
+        youtube: youtubeOAuthEnabled,
+      },
+    }),
+  });
 
   const getAvailablePort = async (preferredPort: number): Promise<number> => {
     const canUsePort = (port: number) => new Promise<boolean>((resolve) => {
@@ -5621,6 +5722,10 @@ async function startServer() {
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
   // Security Middlewares
+  // Register the OAuth callback before the request logger and sanitizer: the
+  // authorization code must never be written to logs or rewritten as text.
+  registerSocialOAuthCallback(app, socialConnections, rateLimiter);
+  app.use(preserveSocialConnectionInput);
   app.use((req, res, next) => {
     if (req.method === 'OPTIONS') {
       return next();
@@ -5820,8 +5925,25 @@ async function startServer() {
     next();
   });
 
+  const studioSessions = createStudioAdminSessions(process.env.GEMINI_KEY_VAULT_SECRET || process.env.ADMIN_SECRET_KEY || crypto.randomBytes(32).toString('hex'));
+  const studioCookieName = 'cinemachat_studio_admin';
+  const studioCookieOptions = (req: express.Request) => ({
+    httpOnly: true, sameSite: 'strict' as const, path: '/api',
+    secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+  });
+  const setStudioLoginCookie = (req: express.Request, res: express.Response, username: string, credential: string) => {
+    if (credential) res.cookie(studioCookieName, studioSessions.issue(username, credential), { ...studioCookieOptions(req), maxAge: 12 * 60 * 60_000 });
+  };
+  const studioLoginIdentity = (req: express.Request) => {
+    const token = String(req.headers.cookie || '').split(';').map(value => value.trim()).find(value => value.startsWith(`${studioCookieName}=`))?.slice(studioCookieName.length + 1) || '';
+    return studioSessions.verify(token, username => {
+      const account = (db.admins || []).find((item: any) => String(item.username || '').trim().toLowerCase() === username);
+      return account ? String(account.password || '') : OWNER_USERNAMES.includes(username) ? process.env.ADMIN_SECRET_KEY || null : null;
+    });
+  };
+
   // Strict Server-Side Admin Guard Enforcement
-  app.use(createAdminGuard(db));
+  app.use(createAdminGuard(db, studioLoginIdentity));
 
   // Check-ban status endpoint
   app.get('/api/check-ban', (req, res) => {
@@ -14382,22 +14504,127 @@ async function startServer() {
   });
   const geminiVaultSessions = new Map<string, { username: string; passwordHash: string; expiresAt: number }>();
   const geminiVaultFailures = new Map<string, { count: number; until: number }>();
-  const studioSessions = createStudioAdminSessions(process.env.GEMINI_KEY_VAULT_SECRET || process.env.ADMIN_SECRET_KEY || crypto.randomBytes(32).toString('hex'));
-  const studioCookieName = 'cinemachat_studio_admin';
-  const studioCookieOptions = (req: express.Request) => ({
-    httpOnly: true, sameSite: 'strict' as const, path: '/api',
-    secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+  const socialPublishingService = new SocialPublishingService({
+    store: new FirestoreSocialPublicationStore(initializeFirebaseAdmin),
+    adapters: createSocialAdapters(process.env),
+    loadYouTubeAdapter: async () => {
+      if (!youtubeOAuthEnabled) return null;
+      const account = (await socialConnections.activeAccounts()).youtube;
+      return account?.token
+        ? createYouTubeAdapterForRefreshToken(process.env, account.token)
+        : null;
+    },
   });
-  const setStudioLoginCookie = (req: express.Request, res: express.Response, username: string, credential: string) => {
-    if (credential) res.cookie(studioCookieName, studioSessions.issue(username, credential), { ...studioCookieOptions(req), maxAge: 12 * 60 * 60_000 });
+  const socialAutomationSettingsStore = new FirestoreSocialAutomationSettingsStore(initializeFirebaseAdmin);
+  const socialAutomationRunStore = new FirestoreDailyAutomationRunStore(initializeFirebaseAdmin);
+  const dailySocialAutomationEngine = new DailySocialAutomationEngine({
+    runs: socialAutomationRunStore,
+    publishing: socialPublishingService,
+    officialNewsHosts: [...VERIFIED_OFFICIAL_NEWS_HOSTS],
+    providers: {
+      // Verified news summaries require a configured source plus Kurdish summarizer; none is wired in yet.
+      news: async () => [],
+      // Trailer jobs require a separately approved, unexpired license record and media source.
+      trailers: async () => [],
+      // Read the same merged catalog as /api/movies, including Firestore-only titles.
+      catalog: async () => mergeCatalogWithFirestore(moviesCache, db.deletedIds).map((movie: any) => ({
+        id: String(movie.id || ''),
+        title: String(movie.title || ''),
+        ...(movie.year ? { year: String(movie.year) } : {}),
+        ...(typeof movie.description === 'string' ? { description: movie.description } : {}),
+        posterUrl: catalogCardImage(movie),
+        playbackAvailable: Boolean(movie.videoUrl || movie.streamingUrl || movie.embedUrl || movie.externalMovieLink || movie.external_link || movie.youtubeMovieUrl),
+        broken: movie.isBroken === true,
+        ...(movie.kurdishSubtitleStatus ? { kurdishSubtitleStatus: String(movie.kurdishSubtitleStatus) } : {}),
+        ...(movie.kurdishSubtitleUrl ? { kurdishSubtitleUrl: String(movie.kurdishSubtitleUrl) } : {}),
+        ...(movie.subtitleText ? { subtitleText: String(movie.subtitleText) } : {}),
+      })),
+    },
+  });
+  const weeklySocialAutomationEngine = new WeeklySocialAutomationEngine({
+    publishing: socialPublishingService,
+    provider: createWebsiteNewsProvider(() =>
+      process.env.NODE_ENV === 'test' || process.env.CINAMACHAT_TEST === '1' || process.env.CINAMACHAT_STAGING === '1'
+        ? Promise.resolve([])
+        : getEntertainmentNews()),
+  });
+  const socialSchedulerEnabled = process.env.SOCIAL_PUBLISHING_SCHEDULER_ENABLED === 'true';
+  const resolveSocialAdmin = (req: express.Request) => {
+    const username = studioLoginIdentity(req);
+    if (!username || username !== String(req.headers['x-admin-username'] || '').trim().toLowerCase()) {
+      return null;
+    }
+    const record = db.admins.find(
+      (item: any) => String(item.username || '').trim().toLowerCase() === username,
+    );
+    return OWNER_USERNAMES.includes(username) ||
+      ['owner', 'admin', 'super_admin', 'deputy_manager'].includes(String(record?.role || '').toLowerCase())
+      ? username
+      : null;
   };
-  const studioLoginIdentity = (req: express.Request) => {
-    const token = String(req.headers.cookie || '').split(';').map(value => value.trim()).find(value => value.startsWith(`${studioCookieName}=`))?.slice(studioCookieName.length + 1) || '';
-    return studioSessions.verify(token, username => {
-      const account = db.admins.find((item: any) => String(item.username || '').trim().toLowerCase() === username);
-      return account ? String(account.password || '') : OWNER_USERNAMES.includes(username) ? process.env.ADMIN_SECRET_KEY || null : null;
+  registerSocialConnectionRoutes(app, {
+    service: socialConnections,
+    resolveAdmin: resolveSocialAdmin,
+    isOwner: username => OWNER_USERNAMES.includes(username) || db.admins.some((record: any) =>
+      String(record.username || '').trim().toLowerCase() === username &&
+      (record.isOwner === true || String(record.role || '').toLowerCase() === 'owner')),
+  });
+  registerSocialPublishingRoutes(app, {
+    service: socialPublishingService,
+    resolveAdmin: resolveSocialAdmin,
+    schedulerEnabled: socialSchedulerEnabled,
+    resolveCatalogPromotion: id => {
+      const movie = mergeCatalogWithFirestore(moviesCache, db.deletedIds).find(item => item.id === id);
+      if (!movie || !movie.title?.trim() || movie.isBroken === true) return null;
+      const posterUrl = catalogCardImage(movie);
+      return posterUrl ? { title: movie.title.trim().slice(0, 200), description: typeof movie.description === 'string' ? movie.description.slice(0, 5000) : undefined, posterUrl } : null;
+    },
+  });
+  registerSocialAutomationSettingsRoutes(app, {
+    store: socialAutomationSettingsStore,
+    resolveAdmin: resolveSocialAdmin,
+    onSaved: settings => weeklySocialAutomationEngine.reconcile(settings),
+  });
+  app.get('/api/admin/social-automation/daily-run', async (req, res) => {
+    if (!resolveSocialAdmin(req)) return res.status(401).json({ success: false, error: 'Admin authentication required' });
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        success: true,
+        run: await socialAutomationRunStore.get(baghdadDayKey(new Date())),
+        providers: { officialNews: false, licensedTrailers: false, cinemaChatCatalog: true },
+      });
+    } catch {
+      res.status(503).json({ success: false, error: 'Daily automation status unavailable' });
+    }
+  });
+  if (socialSchedulerEnabled && process.env.NODE_ENV !== 'test') {
+    const socialSchedulerTimer = setInterval(async () => {
+      try {
+        const settings = await socialAutomationSettingsStore.get();
+        if (!isWithinSocialScheduleWindow(settings.schedule, new Date())) return;
+        // The server does not pass the service's code-level allowLive opt-in;
+        // the scheduled worker can therefore only record DRY_RUN results.
+        await dailySocialAutomationEngine.runToday(settings);
+        await weeklySocialAutomationEngine.reconcile(settings);
+        await socialPublishingService.runOnce();
+      } catch (error) {
+        console.error('[social-publishing] scheduler tick failed', error instanceof Error ? error.name : 'unknown');
+      }
+    }, 15_000);
+    socialSchedulerTimer.unref?.();
+  }
+  // Also run when OAuth is disabled: an already-requested revocation must still
+  // reach its local deletion deadline if credentials or provider access were removed.
+  const reconcileYouTubeGrant = () => {
+    void socialConnections.reconcileYouTubeGrant().catch(() => {
+      // Never log provider payloads, OAuth codes, or token material.
+      console.warn('[social-connections] YouTube grant maintenance failed');
     });
   };
+  reconcileYouTubeGrant();
+  const youtubeGrantTimer = setInterval(reconcileYouTubeGrant, 6 * 60 * 60 * 1000);
+  youtubeGrantTimer.unref?.();
   const playerAdsAdmin = playerAdsAdminHandler(playerAdsStore, req => {
     const username = studioLoginIdentity(req);
     if (!username || username !== String(req.headers['x-admin-username'] || '').trim().toLowerCase()) return null;
@@ -16849,6 +17076,7 @@ let videoDownloaded = false;
 
   // Start background tasks
   console.log('Finalizing server setup...');
+  // Keep the social queue dormant until a separately reviewed activation path exists.
 
   // Stale Session Automatic Cleanup (Database Maintenance - Point 3)
   // Periodically cleans up inactive users, room sync data & syncGroups in db.json if idle for > 5 hours

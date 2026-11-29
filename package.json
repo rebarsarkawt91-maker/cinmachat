@@ -15,6 +15,7 @@
     "test:watchcall": "npx tsx --test watchCallStore.test.ts",
     "test:sweep": "npx tsx --test src/lib/privateChatSweep.test.ts",
     "test:push": "npx tsx --test features/push/store.test.ts features/push/service.test.ts features/push/routes.test.ts features/push/shared.test.ts features/push/iosCompatibility.test.ts",
+  "test:social-publishing": "npx tsx --test features/social-publishing/connections.test.ts features/social-publishing/service.test.ts features/social-publishing/adapters.test.ts features/social-publishing/routes.test.ts features/social-publishing/settings.test.ts features/social-publishing/dailyAutomation.test.ts features/social-publishing/weeklyAutomation.test.ts src/components/Admin/SocialAutomationModule.contract.test.mjs",
     "check:video": "node scripts/video-load-check.mjs"
   },
   "dependencies": {

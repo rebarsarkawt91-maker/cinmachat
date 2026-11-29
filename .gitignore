@@ -22,3 +22,6 @@ features/room-subtitles/*-results.json
 features/room-subtitles/*.evaluate.py
 features/room-subtitles/*.evaluate.ts
 features/room-subtitles/*.holdout.json
+.codex/
+artifacts/
+.vscode/

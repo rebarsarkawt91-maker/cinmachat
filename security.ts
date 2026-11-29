@@ -183,7 +183,7 @@ export const rateLimiter = (req: any, res: any, next: any) => {
  * 2. Admin Access Enforcement Guard:
  * Middleware to verify credentials and ensure administrative roles before allowing access to secure areas.
  */
-export function createAdminGuard(db: any) {
+export function createAdminGuard(db: any, resolveAuthenticatedAdmin: (req: any) => string | null) {
   return (req: any, res: any, next: any) => {
     // Exclude public authentication paths inside /api/admin/
     const publicPaths = [
@@ -205,23 +205,39 @@ export function createAdminGuard(db: any) {
     const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0] || req.socket?.remoteAddress || req.ip || "Unknown";
     const cleanIp = String(clientIp).trim();
 
-    // Retrieve administrative requester username
-    const adminName = (req.query.adminName as string || 
-                       req.headers['x-admin-username'] as string || 
-                       req.body?.adminName as string || 
-                       '').trim().toLowerCase();
-
+    const adminName = String(resolveAuthenticatedAdmin(req) || '').trim().toLowerCase();
     if (!adminName) {
       logFailedAttempt(
         `Unauthorized Admin Access Attempt`,
-        `IP ${cleanIp} attempted to access ${req.method} ${req.url} without administrator query parameters or headers.`
+        `IP ${cleanIp} attempted to access ${req.method} ${requestPath} without a verified admin session.`
       );
       return res.status(401).json({
         success: false,
-        message: '⚠️ ڕێگەپێدراو نییە! ناوی ئەدمینی پێویست نەنێردراوە.',
-        error: 'Admin name (adminName) is required'
+        message: '⚠️ ڕێگەپێدراو نییە! دانیشتنێکی پشتڕاستکراوی ئەدمین پێویستە.',
+        error: 'Verified admin session required'
       });
     }
+
+    const claimedNames = [
+      req.query?.adminName,
+      req.headers['x-admin-username'],
+      req.body?.adminName,
+    ]
+      .filter((value) => typeof value === 'string' && value.trim())
+      .map((value) => value.trim().toLowerCase());
+    if (claimedNames.some((claimedName) => claimedName !== adminName)) {
+      logFailedAttempt(
+        'Admin Guard Rejection',
+        `Verified admin session did not match the requested identity for ${req.method} ${requestPath}.`
+      );
+      return res.status(403).json({
+        success: false,
+        message: '⚠️ ناسنامەی داواکراو لەگەڵ دانیشتنی ئەدمین ناگونجێت.',
+        error: 'Admin identity mismatch'
+      });
+    }
+
+    req.headers['x-admin-username'] = adminName;
 
     // Find admin record in local state
     const adminRecord = db.admins?.find((a: any) => a.username?.toLowerCase() === adminName);
