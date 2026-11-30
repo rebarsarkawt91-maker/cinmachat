@@ -59,15 +59,23 @@ test('signed scene blur identity rejects header-only and forged requested names'
 test('global guard allows delegated admin only on the focused scene blur endpoint', t => {
   t.mock.method(fs, 'appendFileSync', () => undefined);
   t.mock.method(console, 'log', () => undefined);
-  const guard = createAdminGuard({ admins: [{ username: 'editor', role: 'admin' }] });
-  const run = (url: string) => {
+  const guard = createAdminGuard(
+    { admins: [{ username: 'editor', role: 'admin' }] },
+    (req) => req.verifiedAdminName || null,
+  );
+  const run = (url: string, verifiedAdminName: string | null, claimedName = 'editor') => {
     const { res, result } = response(); let nextCalled = false;
-    const req = { method: 'PATCH', url, path: url, headers: { 'x-admin-username': 'editor' }, query: {}, body: {}, socket: {} };
+    const req = {
+      method: 'PATCH', url, path: url, verifiedAdminName,
+      headers: { 'x-admin-username': claimedName }, query: {}, body: {}, socket: {},
+    };
     guard(req, res, () => { nextCalled = true; });
     return { nextCalled, result };
   };
-  assert.equal(run('/api/admin/movies/manual-123/scene-blur').nextCalled, true);
-  assert.equal(run('/api/admin/admins').nextCalled, false);
+  assert.equal(run('/api/admin/movies/manual-123/scene-blur', 'editor').nextCalled, true);
+  assert.equal(run('/api/admin/admins', 'editor').nextCalled, false);
+  assert.equal(run('/api/admin/movies/manual-123/scene-blur', null).result.code, 401);
+  assert.equal(run('/api/admin/movies/manual-123/scene-blur', 'editor', 'other').result.code, 403);
 });
 
 test('public scene blur sync is small, uncached and defaults safely for an old movie', async () => {
