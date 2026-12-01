@@ -9,9 +9,62 @@ import type { SceneBlurConfig } from '../src/lib/sceneBlur';
 import { createSceneBlurHandlers, sceneBlurAdminUsername, signedSceneBlurAdminUsername } from './sceneBlur';
 import { compactCatalogMovie } from '../catalogDelivery';
 import { cacheableCatalogMovie } from '../src/lib/catalogCache';
-import { createAdminGuard } from '../security';
+import { authenticateAdminLogin, createAdminGuard, createAdminLogout, verifiedAdminRole } from '../security';
+import { createStudioAdminSessions } from '../studioAdminSession';
+import express from 'express';
+import { randomUUID } from 'node:crypto';
 
 const config = { enabled: true, ranges: [{ start: 12, end: 18 }] };
+
+test('an existing owner must pass their own password check even when the fallback matches', () => {
+  const account = { username: 'test-owner', password: randomUUID() };
+  assert.equal(authenticateAdminLogin(account, account.username, () => false, true, [account.username]), null);
+  assert.equal(authenticateAdminLogin(account, account.username, p => p === account.password, false, [account.username]), account);
+  assert.equal(authenticateAdminLogin(null, 'editor', () => false, true, [account.username]), null);
+});
+
+test('verified fallback owner can open a protected route and logout clears the browser cookie', async t => {
+  t.mock.method(fs, 'appendFileSync', () => undefined);
+  t.mock.method(console, 'log', () => undefined);
+  const owners = ['test-owner'];
+  const fallback = authenticateAdminLogin(null, owners[0], () => false, true, owners);
+  assert.equal(verifiedAdminRole(fallback.username, fallback, owners), 'owner');
+  const admins = [{ username: 'staff', role: 'staff' }, { username: 'editor', role: 'admin' }];
+  let now = Date.now();
+  const sessions = createStudioAdminSessions(randomUUID(), () => now);
+  const credential = randomUUID();
+  const app = express();
+  app.use(createAdminGuard({ admins }, req => sessions.verify(
+    (req.headers.cookie || '').slice('session='.length), () => credential,
+  ), owners));
+  app.get('/api/admin/status', (_req, res) => res.sendStatus(200));
+  app.post('/api/admin/logout', createAdminLogout('session', () => ({ path: '/api', httpOnly: true })));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await new Promise<void>((resolve, reject) => server.once('listening', resolve).once('error', reject));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const base = 'http://127.0.0.1:' + address.port + '/api/admin/';
+  const cookie = (name: string) => 'session=' + sessions.issue(name, credential);
+  const ownerCookie = cookie(fallback.username);
+  assert.equal((await fetch(base + 'status', { headers: { cookie: ownerCookie } })).status, 200);
+  const logout = async (value: string) => {
+    const result = await fetch(base + 'logout', { method: 'POST', headers: { cookie: value } });
+    assert.equal(result.status, 200);
+    const cleared = result.headers.get('set-cookie') || '';
+    assert.match(cleared, /^session=;/);
+    assert.match(cleared, /Path=\/api;/);
+    assert.match(cleared, /Expires=Thu, 01 Jan 1970/);
+    return cleared.split(';')[0];
+  };
+  const cleared = await logout(ownerCookie);
+  assert.equal((await fetch(base + 'status', { headers: { cookie: cleared } })).status, 401);
+  for (const admin of admins) await logout(cookie(admin.username));
+  now += 13 * 60 * 60_000;
+  assert.equal((await fetch(base + 'status', { headers: { cookie: ownerCookie } })).status, 401);
+  await logout(ownerCookie);
+  assert.equal((await fetch(base + 'logout')).status, 401);
+});
 const request = (body: unknown = {}, name = 'publisher', id = 'manual-123') => ({
   params: { id }, headers: { 'x-admin-username': name }, query: {}, body,
 }) as unknown as Request;

@@ -20,7 +20,7 @@ import https from 'node:https';
 import { gunzipSync } from 'node:zlib';
 import bcrypt from 'bcryptjs';
 import net from 'node:net';
-import { rateLimiter, sanitizationMiddleware, createAdminGuard, logFailedAttempt } from './security';
+import { rateLimiter, sanitizationMiddleware, authenticateAdminLogin, verifiedAdminRole, createAdminGuard, createAdminLogout, logFailedAttempt } from './security';
 import { generateSubtitle, translateSrtViaGemini } from './features/subtitles/subtitleGenerator.js';
 import { GeminiKeyVault } from './geminiKeyVault';
 import { classifyGeminiFailure } from './geminiFailure';
@@ -5943,7 +5943,7 @@ async function startServer() {
   };
 
   // Strict Server-Side Admin Guard Enforcement
-  app.use(createAdminGuard(db, studioLoginIdentity));
+  app.use(createAdminGuard(db, studioLoginIdentity, OWNER_USERNAMES));
 
   // Check-ban status endpoint
   app.get('/api/check-ban', (req, res) => {
@@ -11201,20 +11201,8 @@ async function startServer() {
     };
 
     // Step 1 — authenticate against the account's OWN stored password.
-    let admin = db.admins.find((a: any) => String(a?.username || '').trim().toLowerCase() === cleanLoginUsername);
-
-    if (admin && !verifyStoredPassword(String(admin.password || ''))) {
-      // Wrong password for an existing account — reject. Do NOT fall through to
-      // the secret-key path: existing accounts can only ever use their own key.
-      admin = null;
-    }
-
-    // Step 2 — Owner-only master-secret fallback for the platform owner when no
-    // account record exists yet. Never persists a fake record with an unknown
-    // password, and never applies to sub-admin/staff usernames.
-    if (!admin && isSecretPassword && OWNER_USERNAMES.includes(cleanLoginUsername)) {
-      admin = { username: cleanLoginUsername, isSuper: true, isOwner: true, role: 'owner' };
-    }
+    const account = db.admins.find((a: any) => String(a?.username || '').trim().toLowerCase() === cleanLoginUsername);
+    const admin = authenticateAdminLogin(account, cleanLoginUsername, verifyStoredPassword, isSecretPassword, OWNER_USERNAMES);
 
     if (admin) {
       failedLoginCounts[identity.key] = 0;
@@ -11235,10 +11223,7 @@ async function startServer() {
       // account resolves to "owner" regardless of stored drift; a sub-admin
       // keeps exactly the role that was assigned to it at creation time — the
       // secret key can no longer silently upgrade a staff/deputy account.
-      let responseRole = admin.role || (admin.isSuper ? "deputy_manager" : "staff");
-      if (OWNER_USERNAMES.includes(ownerName)) {
-        responseRole = "owner";
-      }
+      const responseRole = verifiedAdminRole(ownerName, admin, OWNER_USERNAMES);
 
       const isSuperAdmin = responseRole === "ROLE_SUPER_ADMIN" || responseRole === "super_admin" || responseRole === "owner";
       const isOwner = OWNER_USERNAMES.includes(ownerName) || responseRole === "owner";
@@ -14713,10 +14698,7 @@ async function startServer() {
       'X-Content-Type-Options': 'nosniff',
     }).send(image.bytes);
   });
-  app.post('/api/admin/logout', (req, res) => {
-    res.clearCookie(studioCookieName, studioCookieOptions(req));
-    res.json({ success: true });
-  });
+  app.post('/api/admin/logout', createAdminLogout(studioCookieName, studioCookieOptions));
   const geminiVaultIdentity = (req: express.Request) => {
     const loggedInAdmin = studioLoginIdentity(req);
     if (loggedInAdmin) return loggedInAdmin;

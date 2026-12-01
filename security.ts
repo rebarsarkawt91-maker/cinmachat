@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import type { CookieOptions, Request, Response } from 'express';
 
 const LOG_FILE_PATH = path.join(process.cwd(), 'audit_security.log');
 
@@ -179,11 +180,30 @@ export const rateLimiter = (req: any, res: any, next: any) => {
   next();
 };
 
+export function authenticateAdminLogin(account: any, username: string, passwordMatches: (stored: string) => boolean,
+  matchesOwnerSecret: boolean, owners: readonly string[]) {
+  if (account) return passwordMatches(String(account.password || '')) ? account : null;
+  return matchesOwnerSecret && owners.includes(username)
+    ? { username, isSuper: true, isOwner: true, role: 'owner' }
+    : null;
+}
+
+export function verifiedAdminRole(username: string, account: any, owners: readonly string[]) {
+  return owners.includes(username) ? 'owner' : account?.role || (account?.isSuper ? 'deputy_manager' : 'staff');
+}
+
+export function createAdminLogout(cookieName: string, options: (req: Request) => CookieOptions) {
+  return (req: Request, res: Response) => {
+    res.clearCookie(cookieName, options(req));
+    res.json({ success: true });
+  };
+}
+
 /**
  * 2. Admin Access Enforcement Guard:
  * Middleware to verify credentials and ensure administrative roles before allowing access to secure areas.
  */
-export function createAdminGuard(db: any, resolveAuthenticatedAdmin: (req: any) => string | null) {
+export function createAdminGuard(db: any, resolveAuthenticatedAdmin: (req: any) => string | null, owners: readonly string[] = []) {
   return (req: any, res: any, next: any) => {
     // Exclude public authentication paths inside /api/admin/
     const publicPaths = [
@@ -193,6 +213,7 @@ export function createAdminGuard(db: any, resolveAuthenticatedAdmin: (req: any) 
     ];
     
     const requestPath = req.path || req.url.split('?')[0];
+    if (req.method === 'POST' && requestPath === '/api/admin/logout') return next();
     if (publicPaths.some(p => requestPath === p)) {
       return next();
     }
@@ -243,14 +264,12 @@ export function createAdminGuard(db: any, resolveAuthenticatedAdmin: (req: any) 
     const adminRecord = db.admins?.find((a: any) => a.username?.toLowerCase() === adminName);
     
     // Compute role precisely
-    const requesterRole = adminRecord?.role || 
-      (adminName === 'dekan@123' ? 'ROLE_SUPER_ADMIN' : (adminRecord?.isSuper ? 'deputy_manager' : 'staff'));
+    const requesterRole = verifiedAdminRole(adminName, adminRecord, owners);
 
     // Cinema Room Admin is intentionally isolated from the general admin API.
     // Its dedicated /api/admin-movie-rooms routes do not match /api/admin/* and
     // enforce creator/owner permissions in their own handlers.
-    const isUnrestrictedOwner = adminName === 'admin' || adminName === 'dekan@123' || adminRecord?.isOwner === true;
-    if (requesterRole === 'cinema_room_admin' && !isUnrestrictedOwner) {
+    if (requesterRole === 'cinema_room_admin') {
       logFailedAttempt(
         'Admin Guard Rejection',
         `Cinema room admin "${adminName}" was rejected from ${req.method} ${req.url}`,
@@ -301,9 +320,7 @@ export function createAdminGuard(db: any, resolveAuthenticatedAdmin: (req: any) 
       ['owner', 'admin', 'super_admin', 'deputy_manager', 'staff'].includes(
         String(adminRecord?.role || '').toLowerCase(),
       );
-    const isAuthorized = isSceneBlurEditor || adminName === 'dekan@123' ||
-                         adminName === 'admin' || 
-                         requesterRole === 'super_admin' || 
+    const isAuthorized = isSceneBlurEditor || requesterRole === 'super_admin' ||
                          requesterRole === 'ROLE_SUPER_ADMIN' || 
                          requesterRole === 'deputy_manager' || 
                          requesterRole === 'owner';
