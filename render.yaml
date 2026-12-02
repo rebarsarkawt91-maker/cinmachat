@@ -2,7 +2,7 @@ services:
   - type: web
     name: cinemachat-server
     env: node
-    autoDeploy: true
+    autoDeploy: false
     # yt-dlp powers /api/resolve-stream (YouTube → direct MP4 fallback for
     # blocked embeds). The preferred artifact is yt-dlp_linux — the official
     # PyInstaller build that BUNDLES Python, so it runs even when the host has
