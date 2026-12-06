@@ -9318,7 +9318,7 @@ const handleWebkitEndFullscreen = () => {
     playbackRate, enabled: showPlayer,
   });
   const sceneBlurActive = sceneBlurPlayback.active;
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     const restore = sceneBlurAudioRestoreRef.current;
     if (!showPlayer || !activeServerUrl) {
       if (restore) {

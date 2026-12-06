@@ -26,7 +26,21 @@ export interface SceneBlurPlaybackState {
   remainingSeconds: number | null;
 }
 
-function remainingSceneBlurSeconds(config: SceneBlurConfig, time: number, earlyTolerance = 0): number | null {
+/** Continue the confirmed playback clock between provider messages. */
+export function estimateSceneBlurPlaybackTime(
+  report: Pick<ProviderClock, "time" | "at" | "playing" | "rate">,
+  now: number,
+  playing: boolean,
+  playbackRate: number,
+): number {
+  const age = Math.max(0, now - report.at) / 1000;
+  const advancing = playing && report.playing;
+  const currentRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  const reportedRate = Number.isFinite(report.rate) && report.rate > 0 ? report.rate : 1;
+  return report.time + (advancing ? age * Math.max(reportedRate, currentRate) : 0);
+}
+
+export function remainingSceneBlurSeconds(config: SceneBlurConfig, time: number, earlyTolerance = 0): number | null {
   if (!Number.isFinite(time) || time < 0) return null;
   const first = config.ranges.find(range => range.start <= time + earlyTolerance && range.end > time);
   if (!first) return null;
@@ -127,18 +141,12 @@ export function useSceneBlurPlaybackState(options: SceneBlurPlaybackOptions): Sc
         commit(sourceUrl, false);
         return;
       }
-      const age = Math.max(0, performance.now() - report.at) / 1000;
-      const advancing = value.playing && report.playing;
-      if (advancing && age > 6) {
-        // The provider clock is stale, so keep the protective mask but don't
-        // show a misleading countdown until the provider reports again.
-        commit(sourceUrl, true);
-        return;
-      }
-      const currentRate = Number.isFinite(value.playbackRate) && value.playbackRate > 0 ? value.playbackRate : 1;
-      // Retain the faster rate until a fresh clock after a speed change. This
-      // errs toward covering early instead of revealing an uncertain frame.
-      const estimated = report.time + (advancing ? age * Math.max(report.rate, currentRate) : 0);
+      // Provider events may arrive several seconds apart. Keep estimating from
+      // the last trusted report while playback is confirmed active, otherwise
+      // the countdown can become unknown and leave the scene blurred forever.
+      const estimated = estimateSceneBlurPlaybackTime(
+        report, performance.now(), value.playing, value.playbackRate,
+      );
       const remainingSeconds = remainingSceneBlurSeconds(value.config, estimated, 1);
       commit(sourceUrl, remainingSeconds !== null, remainingSeconds);
     };
