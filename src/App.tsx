@@ -111,7 +111,7 @@ import { AdminSceneBlurButton } from "./components/Player/AdminSceneBlurButton";
 import { SceneBlurEditor } from "./components/Player/SceneBlurEditor";
 import { SceneBlurNotice } from "./components/Player/SceneBlurNotice";
 import { useMovieSceneBlur } from "./hooks/useMovieSceneBlur";
-import { useSceneBlurPlayback } from "./hooks/useSceneBlurPlayback";
+import { useSceneBlurPlaybackState } from "./hooks/useSceneBlurPlayback";
 import { validateSceneBlurConfig, type SceneBlurConfig } from "./lib/sceneBlur";
 import { cacheableCatalogMovie } from "./lib/catalogCache";
 import { buildCatalogSeo, buildDramaRoomSeo, catalogDramaRoomUrl } from "./lib/catalogSeo";
@@ -7984,6 +7984,7 @@ export default function App() {
     }
   }, [showPlayer]);
   const [isIframeMuted, setIsIframeMuted] = useState(false);
+  const sceneBlurAudioRestoreRef = useRef<{ source: string; wasMuted: boolean } | null>(null);
   // Volume level (0-100) for players we can control natively (direct <video>,
   // Plyr, YouTube iframe API). Cross-origin embeds ignore it gracefully.
   const [iframeVolume, setIframeVolume] = useState(100);
@@ -8811,7 +8812,7 @@ const handleWebkitEndFullscreen = () => {
     });
   }, [showPlayer, activeServerUrl, youtubePlayerMode]);
 
-  const toggleIframeMute = () => {
+  const applyIframeMuteState = (isMuted: boolean) => {
     if (isIOSWebKitDevice()) {
       const video = (
         modalPlayerRef.current?.querySelector<HTMLVideoElement>("video") ??
@@ -8822,7 +8823,6 @@ const handleWebkitEndFullscreen = () => {
         videoRef.current = video;
         video.setAttribute("playsinline", "");
         video.setAttribute("webkit-playsinline", "true");
-        const isMuted = !videoRef.current.muted;
         setNativePlayerMuted(videoRef.current, isMuted, true, iframeVolume);
         setIsIframeMuted(isMuted);
         return;
@@ -8832,8 +8832,6 @@ const handleWebkitEndFullscreen = () => {
     const videos = Array.from(
       modalPlayerRef.current?.querySelectorAll<HTMLVideoElement>("video") || [],
     );
-    const activeVideo = videos[0];
-    const isMuted = activeVideo ? !activeVideo.muted : !isIframeMuted;
     videos.forEach((video) => {
       setNativePlayerMuted(video, isMuted, false, iframeVolume);
     });
@@ -8862,6 +8860,14 @@ const handleWebkitEndFullscreen = () => {
 
     // 3. Control the cinematic shielded embed (mute / unmute) if active
     postVideoCommand("streaming-player", isMuted ? "mute" : "unMute");
+  };
+
+  const toggleIframeMute = () => {
+    const activeVideo = modalPlayerRef.current?.querySelector<HTMLVideoElement>("video") ?? null;
+    const nextMuted = activeVideo ? !activeVideo.muted : !isIframeMuted;
+    const restore = sceneBlurAudioRestoreRef.current;
+    if (restore?.source === activeServerUrl) restore.wasMuted = nextMuted;
+    applyIframeMuteState(nextMuted);
   };
 
   useEffect(() => {
@@ -9302,7 +9308,7 @@ const handleWebkitEndFullscreen = () => {
   const sceneBlurProtectionEnabled = sceneBlurConfig.enabled && sceneBlurConfig.ranges.length > 0;
   const usesConfirmedSceneClock = usesProviderTouchControls(activeServerUrl);
   const sceneClock = providerMediaClock?.source === activeServerUrl ? providerMediaClock : null;
-  const sceneBlurActive = useSceneBlurPlayback({
+  const sceneBlurPlayback = useSceneBlurPlaybackState({
     config: sceneBlurConfig, root: modalPlayerRef, sourceUrl: activeServerUrl,
     currentTime: usesConfirmedSceneClock ? sceneClock?.time ?? 0 : playerCurrentTime,
     // A replacement caption/provider frame needs fresh metadata; its native
@@ -9311,6 +9317,35 @@ const handleWebkitEndFullscreen = () => {
     playing: usesConfirmedSceneClock ? sceneClock?.playing ?? false : isIframePlaying,
     playbackRate, enabled: showPlayer,
   });
+  const sceneBlurActive = sceneBlurPlayback.active;
+  useEffect(() => {
+    const restore = sceneBlurAudioRestoreRef.current;
+    if (!showPlayer || !activeServerUrl) {
+      if (restore) {
+        sceneBlurAudioRestoreRef.current = null;
+        applyIframeMuteState(restore.wasMuted);
+      }
+      return;
+    }
+
+    if (sceneBlurActive) {
+      if (!restore || restore.source !== activeServerUrl) {
+        // A provider may reuse its player element when the source changes.
+        // Restore the prior user's mute choice before snapshotting the new one.
+        if (restore) applyIframeMuteState(restore.wasMuted);
+        const nativeVideo = modalPlayerRef.current?.querySelector<HTMLVideoElement>("video") ?? null;
+        const wasMuted = nativeVideo?.muted ?? restore?.wasMuted ?? isIframeMuted;
+        sceneBlurAudioRestoreRef.current = { source: activeServerUrl, wasMuted };
+        if (!wasMuted) applyIframeMuteState(true);
+      }
+      return;
+    }
+
+    if (restore) {
+      sceneBlurAudioRestoreRef.current = null;
+      applyIframeMuteState(restore.wasMuted);
+    }
+  }, [sceneBlurActive, showPlayer, activeServerUrl]);
   useEffect(() => {
     if (!showPlayer || !sceneBlurProtectionEnabled || !modalPlayerRef.current) return;
     const previous = new Map<HTMLVideoElement, { pip: boolean; remote: boolean; controls: string | null }>();
@@ -16229,7 +16264,10 @@ const handleWebkitEndFullscreen = () => {
                         onPointerDown={revealPlayerControls}
                       />
 
-                      <SceneBlurNotice active={sceneBlurActive} />
+                      <SceneBlurNotice
+                        active={sceneBlurActive}
+                        remainingSeconds={sceneBlurPlayback.remainingSeconds}
+                      />
 
                       {isCatalogMoviePlayer && <PlayerAdOverlay root={modalPlayerRef}
                         source={`${selectedMovie?.id || ''}:${activeServerUrl}`}

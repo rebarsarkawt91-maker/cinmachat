@@ -21,6 +21,25 @@ interface ProviderClock {
   rate: number;
 }
 
+export interface SceneBlurPlaybackState {
+  active: boolean;
+  remainingSeconds: number | null;
+}
+
+function remainingSceneBlurSeconds(config: SceneBlurConfig, time: number, earlyTolerance = 0): number | null {
+  if (!Number.isFinite(time) || time < 0) return null;
+  const first = config.ranges.find(range => range.start <= time + earlyTolerance && range.end > time);
+  if (!first) return null;
+
+  // Consecutive/overlapping ranges form one continuous mask, so the timer
+  // counts down to the moment the video is actually revealed.
+  let end = first.end;
+  for (const range of config.ranges) {
+    if (range.start <= end && range.end > end) end = range.end;
+  }
+  return Math.max(0, Math.ceil(end - time));
+}
+
 /**
  * Native media is masked against video.currentTime, including immediate seeks.
  * External iframe clocks are approximate: providers can report several seconds
@@ -28,7 +47,7 @@ interface ProviderClock {
  * Their conservative window starts early and stays masked until a fresh clock
  * confirms the range ended. No metadata means leave verification/Play readable.
  */
-export function useSceneBlurPlayback(options: SceneBlurPlaybackOptions): boolean {
+export function useSceneBlurPlaybackState(options: SceneBlurPlaybackOptions): SceneBlurPlaybackState {
   const { config, root, sourceUrl, currentTime, duration, playing, playbackRate, enabled } = options;
   const usable = enabled && config.enabled && config.ranges.length > 0 && Boolean(sourceUrl);
   const latest = useRef(options);
@@ -37,14 +56,16 @@ export function useSceneBlurPlayback(options: SceneBlurPlaybackOptions): boolean
   const previous = useRef({ source: sourceUrl, time: currentTime, duration });
   const awaitingNewClock = useRef(false);
   const refresh = useRef<() => void>(() => {});
-  const maskRef = useRef({ source: sourceUrl, active: false });
+  const maskRef = useRef({ source: sourceUrl, active: false, remainingSeconds: null as number | null });
   const [mask, setMask] = useState(maskRef.current);
 
-  const commit = useCallback((source: string | null, active: boolean) => {
-    // Source resets are separate; ordinary playback ticks only publish actual
-    // boolean transitions, avoiding React renders on every animation frame.
-    if (maskRef.current.source === source && maskRef.current.active === active) return;
-    const next = { source, active };
+  const commit = useCallback((source: string | null, active: boolean, remainingSeconds: number | null = null) => {
+    // The countdown changes at most once per second; intermediate animation
+    // frames reuse the current state and do not trigger React renders.
+    const remaining = active && Number.isFinite(remainingSeconds) ? remainingSeconds : null;
+    if (maskRef.current.source === source && maskRef.current.active === active &&
+        maskRef.current.remainingSeconds === remaining) return;
+    const next = { source, active, remainingSeconds: remaining };
     maskRef.current = next;
     setMask(next);
   }, []);
@@ -97,7 +118,8 @@ export function useSceneBlurPlayback(options: SceneBlurPlaybackOptions): boolean
       if (video?.isConnected) {
         // Never advance native subtitles/masking from elapsed wall time: a
         // paused, seeking or buffering video can stay on exactly the same frame.
-        commit(sourceUrl, isSceneBlurActive(value.config, video.currentTime));
+        const remainingSeconds = remainingSceneBlurSeconds(value.config, video.currentTime);
+        commit(sourceUrl, isSceneBlurActive(value.config, video.currentTime), remainingSeconds);
         return;
       }
       const report = clock.current;
@@ -108,6 +130,8 @@ export function useSceneBlurPlayback(options: SceneBlurPlaybackOptions): boolean
       const age = Math.max(0, performance.now() - report.at) / 1000;
       const advancing = value.playing && report.playing;
       if (advancing && age > 6) {
+        // The provider clock is stale, so keep the protective mask but don't
+        // show a misleading countdown until the provider reports again.
         commit(sourceUrl, true);
         return;
       }
@@ -115,7 +139,8 @@ export function useSceneBlurPlayback(options: SceneBlurPlaybackOptions): boolean
       // Retain the faster rate until a fresh clock after a speed change. This
       // errs toward covering early instead of revealing an uncertain frame.
       const estimated = report.time + (advancing ? age * Math.max(report.rate, currentRate) : 0);
-      commit(sourceUrl, value.config.ranges.some(range => range.end > report.time && range.start <= estimated + 1));
+      const remainingSeconds = remainingSceneBlurSeconds(value.config, estimated, 1);
+      commit(sourceUrl, remainingSeconds !== null, remainingSeconds);
     };
     const animate = () => {
       animation = 0;
@@ -155,5 +180,12 @@ export function useSceneBlurPlayback(options: SceneBlurPlaybackOptions): boolean
   }, [root, sourceUrl, usable, commit]);
 
   useEffect(() => { refresh.current(); }, [config]);
-  return usable && mask.source === sourceUrl && mask.active;
+  return usable && mask.source === sourceUrl
+    ? { active: mask.active, remainingSeconds: mask.remainingSeconds }
+    : { active: false, remainingSeconds: null };
+}
+
+/** Backward-compatible boolean API for existing player fixtures. */
+export function useSceneBlurPlayback(options: SceneBlurPlaybackOptions): boolean {
+  return useSceneBlurPlaybackState(options).active;
 }
