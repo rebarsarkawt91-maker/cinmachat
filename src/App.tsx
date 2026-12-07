@@ -9298,11 +9298,12 @@ const handleWebkitEndFullscreen = () => {
   const sceneClock = providerMediaClock?.source === activeServerUrl ? providerMediaClock : null;
   const sceneBlurPlayback = useSceneBlurPlaybackState({
     config: sceneBlurConfig, root: modalPlayerRef, sourceUrl: activeServerUrl,
-    currentTime: usesConfirmedSceneClock ? sceneClock?.time ?? 0 : playerCurrentTime,
+    // Prefer verified provider time, but fall back when a provider sends no playback clock.
+    currentTime: sceneClock?.time ?? playerCurrentTime,
     // A replacement caption/provider frame needs fresh metadata; its native
     // verification must remain reachable instead of using the previous clock.
-    duration: usesConfirmedSceneClock ? sceneClock?.duration ?? 0 : playerDuration,
-    playing: usesConfirmedSceneClock ? sceneClock?.playing ?? false : isIframePlaying,
+    duration: sceneClock?.duration ?? playerDuration,
+    playing: sceneClock?.playing ?? isIframePlaying,
     playbackRate, enabled: showPlayer,
   });
   const sceneBlurActive = sceneBlurPlayback.active;
@@ -16473,6 +16474,7 @@ const handleWebkitEndFullscreen = () => {
                       <button
                         type="button"
                         data-testid="player-controls-toggle"
+                        aria-pressed={!playerControlsVisible}
                         aria-label={playerControlsVisible ? "کۆنترۆڵەکان بشارەوە" : "کۆنترۆڵەکان پیشان بدە"}
                         title={playerControlsVisible ? "کۆنترۆڵەکان بشارەوە" : "کۆنترۆڵەکان پیشان بدە"}
                         onPointerDown={event => event.stopPropagation()}
@@ -16480,8 +16482,9 @@ const handleWebkitEndFullscreen = () => {
                           event.stopPropagation();
                           setPlayerControlsVisible(visible => !visible);
                         }}
-                        className="absolute bottom-32 right-[-0.5rem] z-[70] h-12 w-12 cursor-pointer border-0 bg-transparent p-0 shadow-none"
+                        className="absolute bottom-[8.375rem] right-[-0.125rem] z-[70] inline-flex h-9 w-[72px] cursor-pointer items-center justify-center rounded-full border border-white/25 bg-white/10 px-2 text-[11px] font-semibold tracking-wide text-white/75 shadow-lg backdrop-blur-md transition hover:bg-white/20 hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
                       >
+                        <span aria-hidden="true">Player</span>
                         <span className="sr-only">
                           {playerControlsVisible ? "کۆنترۆڵەکان بشارەوە" : "کۆنترۆڵەکان پیشان بدە"}
                         </span>
