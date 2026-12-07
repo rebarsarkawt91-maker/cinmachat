@@ -16480,7 +16480,7 @@ const handleWebkitEndFullscreen = () => {
                           event.stopPropagation();
                           setPlayerControlsVisible(visible => !visible);
                         }}
-                        className="absolute bottom-[4.5rem] left-1/2 -translate-x-1/2 z-[70] grid h-9 w-9 place-items-center rounded-full border border-white/20 bg-black/75 text-white shadow-lg backdrop-blur-md transition hover:bg-black"
+                        className="absolute bottom-[4.5rem] right-4 z-[70] grid h-9 w-9 place-items-center rounded-full border border-white/20 bg-black/75 text-white shadow-lg backdrop-blur-md transition hover:bg-black"
                       >
                         {playerControlsVisible ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
                       </button>
