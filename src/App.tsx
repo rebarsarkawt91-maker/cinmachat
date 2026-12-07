@@ -7998,29 +7998,17 @@ export default function App() {
   const [immersiveScale, setImmersiveScale] = useState(1);
   const [playerMenu, setPlayerMenu] = useState<null | "quality" | "speed" | "subtitle">(null);
   const [playerControlsVisible, setPlayerControlsVisible] = useState(true);
-  const playerControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Mirrors the active player's playing state so the auto-hide timer only
-  // slides the chrome away while media is actually playing (paused controls
-  // stay on screen). Kept in a ref so revealPlayerControls stays stable.
-  const playerPlayingRef = useRef(true);
 
   const revealPlayerControls = useCallback(() => {
     setPlayerControlsVisible(true);
-    if (playerControlsTimerRef.current) clearTimeout(playerControlsTimerRef.current);
-    // Give viewers time to reach the provider's own CC menu before its
-    // controls disappear. Other players keep their existing idle timing.
-    playerControlsTimerRef.current = setTimeout(() => {
-      // Only auto-hide during active playback; while paused the controls remain
-      // visible for the user to resume or seek.
-      if (playerPlayingRef.current) setPlayerControlsVisible(false);
-      playerControlsTimerRef.current = null;
-    }, usesProviderTouchControls(activeServerUrlRef.current) ? 1000 : 2500);
   }, []);
 
-  // Keep the playing-state ref in sync with the transport state.
-  useEffect(() => {
-    playerPlayingRef.current = isIframePlaying;
-  }, [isIframePlaying]);
+  const togglePlayerControlsFromSurface = (event: React.PointerEvent<HTMLElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (target.closest("button, a, [role='slider'], input, select, textarea, iframe")) return;
+    setPlayerControlsVisible(visible => !visible);
+  };
 
   // Progress / seek bar state.
   const [playerCurrentTime, setPlayerCurrentTime] = useState(0);
@@ -11753,27 +11741,16 @@ const handleWebkitEndFullscreen = () => {
   // Room membership must not send an uploaded episode subtitle to translation.
   const isCatalogMoviePlayer = usesCatalogSubtitles(isRoomModalActive, activeSyncGroup?.isVIP);
 
-  // Keep the chrome visible while the user is interacting with a popup/slider;
-  // otherwise reveal it on activity and slide it away after 2.5 seconds of
-  // inactivity while the video is playing.
+  // Keep player controls visible until the viewer explicitly hides them.
   useEffect(() => {
     if (!showPlayer) {
-      if (playerControlsTimerRef.current) clearTimeout(playerControlsTimerRef.current);
-      playerControlsTimerRef.current = null;
       setPlayerControlsVisible(true);
       return;
     }
     if (playerMenu || showCcPanel || showSceneBlurEditor || volumeSliderOpen || dragTime !== null) {
-      if (playerControlsTimerRef.current) clearTimeout(playerControlsTimerRef.current);
-      playerControlsTimerRef.current = null;
       setPlayerControlsVisible(true);
-      return;
     }
-    revealPlayerControls();
-    return () => {
-      if (playerControlsTimerRef.current) clearTimeout(playerControlsTimerRef.current);
-    };
-  }, [showPlayer, playerMenu, showCcPanel, showSceneBlurEditor, volumeSliderOpen, dragTime, revealPlayerControls]);
+  }, [showPlayer, playerMenu, showCcPanel, showSceneBlurEditor, volumeSliderOpen, dragTime]);
 
   // Disable provider/native captions independently from CinemaChat's uploaded
   // Kurdish overlay. Native HTML5 tracks are controlled directly; embeds get
@@ -16124,8 +16101,8 @@ const handleWebkitEndFullscreen = () => {
                 <div
                   ref={modalPlayerRef}
                   className={`${showPlayer ? "w-full h-full relative overflow-hidden bg-black shadow-2xl aspect-video md:aspect-[21/9]" : "absolute inset-0 h-full w-full overflow-hidden bg-black"}`}
-                  onPointerDown={(event) => { revealPlayerControls(); onPlayerPointerDown(event); }}
-                  onPointerMove={(event) => { revealPlayerControls(); onPlayerPointerMove(event); }}
+                  onPointerDown={(event) => { togglePlayerControlsFromSurface(event); onPlayerPointerDown(event); }}
+                  onPointerMove={onPlayerPointerMove}
                   onPointerUp={onPlayerPointerUp}
                   onPointerCancel={onPlayerPointerCancel}
                   onKeyDown={revealPlayerControls}
@@ -16260,8 +16237,6 @@ const handleWebkitEndFullscreen = () => {
                           verification, native Play and accessibility controls. */}
                       <PlayerInteractionLayer
                         url={activeServerUrl}
-                        onPointerMove={revealPlayerControls}
-                        onPointerDown={revealPlayerControls}
                       />
 
                       <SceneBlurNotice
@@ -16492,6 +16467,23 @@ const handleWebkitEndFullscreen = () => {
                           <div className="absolute bottom-16 right-0 w-44 h-16 bg-transparent z-45 pointer-events-auto cursor-default" />
                         </>
                       )}
+
+                      {/* Cross-origin video clicks may not reach this page, so
+                          keep one explicit show/hide control available. */}
+                      <button
+                        type="button"
+                        data-testid="player-controls-toggle"
+                        aria-label={playerControlsVisible ? "کۆنترۆڵەکان بشارەوە" : "کۆنترۆڵەکان پیشان بدە"}
+                        title={playerControlsVisible ? "کۆنترۆڵەکان بشارەوە" : "کۆنترۆڵەکان پیشان بدە"}
+                        onPointerDown={event => event.stopPropagation()}
+                        onClick={event => {
+                          event.stopPropagation();
+                          setPlayerControlsVisible(visible => !visible);
+                        }}
+                        className="absolute bottom-[4.5rem] left-1/2 -translate-x-1/2 z-[70] grid h-9 w-9 place-items-center rounded-full border border-white/20 bg-black/75 text-white shadow-lg backdrop-blur-md transition hover:bg-black"
+                      >
+                        {playerControlsVisible ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+                      </button>
 
                       {/* Bottom-left CinemaChat branding (floating, non-blocking) */}
                       <div data-testid="player-branding" className={`absolute bottom-0 left-0 h-16 z-50 flex items-center gap-2 px-6 md:px-10 pointer-events-none select-none font-sans transition-all duration-300 ease-out ${playerControlsVisible ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"}`}>
