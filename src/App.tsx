@@ -16480,9 +16480,11 @@ const handleWebkitEndFullscreen = () => {
                           event.stopPropagation();
                           setPlayerControlsVisible(visible => !visible);
                         }}
-                        className="absolute bottom-[4.5rem] right-4 z-[70] grid h-9 w-9 place-items-center rounded-full border border-white/20 bg-black/75 text-white shadow-lg backdrop-blur-md transition hover:bg-black"
+                        className="absolute bottom-36 right-20 z-[70] h-9 w-9 cursor-pointer border-0 bg-transparent p-0 shadow-none"
                       >
-                        {playerControlsVisible ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+                        <span className="sr-only">
+                          {playerControlsVisible ? "کۆنترۆڵەکان بشارەوە" : "کۆنترۆڵەکان پیشان بدە"}
+                        </span>
                       </button>
 
                       {/* Bottom-left CinemaChat branding (floating, non-blocking) */}
