@@ -16480,7 +16480,7 @@ const handleWebkitEndFullscreen = () => {
                           event.stopPropagation();
                           setPlayerControlsVisible(visible => !visible);
                         }}
-                        className="absolute bottom-36 right-20 z-[70] h-9 w-9 cursor-pointer border-0 bg-transparent p-0 shadow-none"
+                        className="absolute bottom-32 right-[-0.5rem] z-[70] h-12 w-12 cursor-pointer border-0 bg-transparent p-0 shadow-none"
                       >
                         <span className="sr-only">
                           {playerControlsVisible ? "کۆنترۆڵەکان بشارەوە" : "کۆنترۆڵەکان پیشان بدە"}
