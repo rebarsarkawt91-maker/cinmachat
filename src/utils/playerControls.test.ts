@@ -39,12 +39,18 @@ test('Braflix uses its PLAYER_COMMAND seek/playback contract', () => {
   assert.equal(providerSeeksOnRelease(proxy), false);
 });
 
-test('Braflix sandbox preserves media origins while denying popup and top navigation grants', () => {
-  const tokens = providerFrameSandbox('https://braflix.dev/embed/tv/279246/1/1')!.split(' ');
-  assert.ok(tokens.includes('allow-scripts'));
-  assert.ok(tokens.includes('allow-same-origin'));
-  assert.ok(!tokens.some(token => token.includes('popups') || token.includes('top-navigation')));
-  assert.equal(providerFrameSandbox('https://proxy.garageband.rocks/embed/tv/tt39325975/1/1'), undefined);
+test('known provider sandboxes preserve media origins while denying popup and top navigation grants', () => {
+  for (const url of [
+    'https://braflix.dev/embed/tv/279246/1/1',
+    'https://proxy.garageband.rocks/embed/tv/tt39325975/1/1',
+  ]) {
+    const tokens = providerFrameSandbox(url)!.split(' ');
+    assert.ok(tokens.includes('allow-scripts'));
+    assert.ok(tokens.includes('allow-same-origin'));
+    assert.ok(tokens.includes('allow-forms'));
+    assert.ok(!tokens.some(token => token.includes('popups') || token.includes('top-navigation')));
+  }
+  assert.equal(providerFrameSandbox('https://other-provider.test/embed/movie/example'), undefined);
 });
 
 test('provider title and verification/loading messages do not establish media readiness', () => {

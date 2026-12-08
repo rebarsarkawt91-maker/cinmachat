@@ -23,7 +23,7 @@ export function providerSeeksOnRelease(url: string | null | undefined): boolean 
 /** Preserve media/scripts/storage, but deny popups and parent navigation even
  * when a provider advertisement receives a trusted click. */
 export function providerFrameSandbox(url: string | null | undefined): string | undefined {
-  return providerKind(url) === 'braflix'
+  return providerKind(url) !== null
     ? 'allow-scripts allow-same-origin allow-forms allow-presentation'
     : undefined;
 }
