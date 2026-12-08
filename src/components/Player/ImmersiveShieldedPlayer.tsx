@@ -33,6 +33,8 @@ interface ImmersiveShieldedPlayerProps {
   subtitleOffset?: number;
   /** Hide provider/native captions so CinemaChat subtitles never overlap them. */
   hideNativeSubtitles?: boolean;
+  /** Public CORS-enabled Kurdish VTT used by providers with a verified caption adapter. */
+  subtitleUrl?: string;
   /** Snapshot read only when the source/caption setting changes, not every tick. */
   playback?: { currentTime: number; playing: boolean; muted: boolean; requestedPlaying?: boolean };
   /** Actual provider media readiness, rather than iframe/title loading. */
@@ -128,6 +130,7 @@ export default function ImmersiveShieldedPlayer({
   scale = 1,
   subtitleOffset = 0,
   hideNativeSubtitles = false,
+  subtitleUrl = '',
   playback,
   onPlaybackReady,
   disableExternalPresentation = false,
@@ -146,13 +149,13 @@ export default function ImmersiveShieldedPlayer({
   const readinessCallback = useRef(onPlaybackReady);
   readinessCallback.current = onPlaybackReady;
   const [showProviderHelp, setShowProviderHelp] = useState(false);
-  const configured = useRef({ url, hideNativeSubtitles });
+  const configured = useRef({ url, hideNativeSubtitles, subtitleUrl });
   const emptyCaptionUrl = new URL('/player-captions-off.vtt', window.location.origin).href;
-  const [frameUrl, setFrameUrl] = useState(() => providerCaptionUrl(url, !hideNativeSubtitles, emptyCaptionUrl));
+  const [frameUrl, setFrameUrl] = useState(() => providerCaptionUrl(url, !hideNativeSubtitles, emptyCaptionUrl, undefined, subtitleUrl));
 
   useEffect(() => {
     const captionChanged = configured.current.url === url &&
-      configured.current.hideNativeSubtitles !== hideNativeSubtitles;
+      (configured.current.hideNativeSubtitles !== hideNativeSubtitles || configured.current.subtitleUrl !== subtitleUrl);
     const current = latestPlayback.current;
     const clock = lastClock.current;
     const age = clock ? Math.max(0, performance.now() - clock.at) / 1000 : 0;
@@ -167,11 +170,11 @@ export default function ImmersiveShieldedPlayer({
     } : undefined;
     pendingResumeTime.current = snapshot?.currentTime ?? null;
     pendingPlaying.current = snapshot?.playing ?? current?.requestedPlaying ?? true;
-    setFrameUrl(providerCaptionUrl(url, !hideNativeSubtitles, emptyCaptionUrl, snapshot));
+    setFrameUrl(providerCaptionUrl(url, !hideNativeSubtitles, emptyCaptionUrl, snapshot, subtitleUrl));
     pendingRestore.current = !!current;
     lastClock.current = null;
-    configured.current = { url, hideNativeSubtitles };
-  }, [url, hideNativeSubtitles, emptyCaptionUrl]);
+    configured.current = { url, hideNativeSubtitles, subtitleUrl };
+  }, [url, hideNativeSubtitles, subtitleUrl, emptyCaptionUrl]);
 
   useEffect(() => {
     setShowProviderHelp(false);

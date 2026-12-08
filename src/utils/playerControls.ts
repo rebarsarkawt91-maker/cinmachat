@@ -20,14 +20,16 @@ export function providerSeeksOnRelease(url: string | null | undefined): boolean 
   return providerKind(url) === 'braflix';
 }
 
-/** Preserve media/scripts/storage, but deny popups and parent navigation even
- * when a provider advertisement receives a trusted click. */
-export function providerFrameSandbox(url: string | null | undefined): string | undefined {
-  // The proxy provider explicitly rejects sandboxed iframes. Braflix supports
-  // the sandbox and keeps its existing popup/top-navigation protection.
-  return providerKind(url) === 'braflix'
-    ? 'allow-scripts allow-same-origin allow-forms allow-presentation'
-    : undefined;
+/** Only providers whose embed adapter is verified to accept external VTT URLs. */
+export function providerSupportsExternalSubtitles(url: string | null | undefined): boolean {
+  const kind = providerKind(url);
+  return kind === 'proxy' || kind === 'braflix';
+}
+
+/** Do not sandbox third-party embeds: some nested player providers refuse to
+ * initialize when an ancestor iframe has a sandbox attribute. */
+export function providerFrameSandbox(_url: string | null | undefined): string | undefined {
+  return undefined;
 }
 
 export function providerAction(command: string): string {
@@ -103,23 +105,31 @@ export function readProviderPlaybackEvent(payload: unknown): ProviderPlaybackEve
   return { currentTime, duration, status };
 }
 
-/** Use the provider's supported custom-caption URL rather than ignored CC messages. */
+/** Use only each provider's documented custom-caption URL, never guessed messages. */
 export function providerCaptionUrl(source: string, showOriginal: boolean, emptyTrackUrl: string,
-  playback?: { currentTime: number; playing: boolean }): string {
-  // Only the proxy relay understands these caption query parameters. Braflix
-  // owns its JWPlayer subtitles and must receive its URL unchanged.
-  if (providerKind(source) !== 'proxy') return source;
+  playback?: { currentTime: number; playing: boolean }, customSubtitleUrl = ''): string {
+  const kind = providerKind(source);
+  if (!kind) return source;
   const url = new URL(source);
-  // Autoplay is best-effort. External human verification or a browser play
-  // gesture still requires direct interaction with the provider's frame.
-  if (!url.searchParams.has('autoplay')) url.searchParams.set('autoplay', '1');
-  if (showOriginal) {
-    // An explicit language overrides a previously saved empty custom track.
-    if (!url.searchParams.has('ds_lang')) url.searchParams.set('ds_lang', 'en');
-  } else {
-    url.searchParams.set('sub_url', emptyTrackUrl);
-    url.searchParams.set('sub_lang', 'en');
-    url.searchParams.set('sub_label', 'Subtitles off');
+  if (kind === 'proxy') {
+    // Autoplay is best-effort. Human verification still needs direct input.
+    if (!url.searchParams.has('autoplay')) url.searchParams.set('autoplay', '1');
+    if (showOriginal) {
+      if (!url.searchParams.has('ds_lang')) url.searchParams.set('ds_lang', 'en');
+    } else {
+      url.searchParams.set('sub_url', customSubtitleUrl || emptyTrackUrl);
+      url.searchParams.set('sub_lang', customSubtitleUrl ? 'ckb' : 'en');
+      url.searchParams.set('sub_label', customSubtitleUrl ? 'کوردی' : 'Subtitles off');
+    }
+  } else if (customSubtitleUrl) {
+    // Braflix documents sub_file + sub_label for external VTT files.
+    url.searchParams.set('sub_file', customSubtitleUrl);
+    url.searchParams.set('sub_label', 'کوردی');
+    url.searchParams.set('sub', 'ckb');
+  } else if (!showOriginal) {
+    url.searchParams.delete('sub_file');
+    url.searchParams.delete('sub_label');
+    url.searchParams.delete('sub');
   }
   if (playback) {
     url.searchParams.set('startAt', String(Math.max(0, Math.floor(Number.isFinite(playback.currentTime) ? playback.currentTime : 0))));

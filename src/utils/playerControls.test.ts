@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { providerCaptionUrl, providerAction, providerCommandMessage, providerSeekMessage, providerFrameSandbox, providerSeeksOnRelease, readProviderPlaybackEvent, usesProviderTouchControls, setNativePlayerMuted, setNativePlayerVolume, enterIOSVideoFullscreen, enterPlayerElementFullscreen } from './playerControls';
+import { providerCaptionUrl, providerAction, providerCommandMessage, providerSeekMessage, providerFrameSandbox, providerSeeksOnRelease, providerSupportsExternalSubtitles, readProviderPlaybackEvent, usesProviderTouchControls, setNativePlayerMuted, setNativePlayerVolume, enterIOSVideoFullscreen, enterPlayerElementFullscreen } from './playerControls';
 
 test('provider touch pass-through is restricted to the known HTTPS embed host', () => {
   assert.equal(usesProviderTouchControls('https://proxy.garageband.rocks/embed/movie/tt27613895'), true);
@@ -43,12 +43,8 @@ test('known embeds use their provider-specific object seek/playback contract', (
   assert.equal(providerSeeksOnRelease(proxy), false);
 });
 
-test('sandbox only the known provider that supports iframe sandboxing', () => {
-  const tokens = providerFrameSandbox('https://braflix.dev/embed/tv/279246/1/1')!.split(' ');
-  assert.ok(tokens.includes('allow-scripts'));
-  assert.ok(tokens.includes('allow-same-origin'));
-  assert.ok(tokens.includes('allow-forms'));
-  assert.ok(!tokens.some(token => token.includes('popups') || token.includes('top-navigation')));
+test('external providers are not sandboxed because that blocks nested playback frames', () => {
+  assert.equal(providerFrameSandbox('https://braflix.dev/embed/tv/279246/1/1'), undefined);
   assert.equal(providerFrameSandbox('https://proxy.garageband.rocks/embed/tv/tt39325975/1/1'), undefined);
   assert.equal(providerFrameSandbox('https://other-provider.test/embed/movie/example'), undefined);
 });
@@ -115,6 +111,30 @@ test('provider captions off/on preserves the movie and resumes its time and paus
   assert.equal(new URL(providerCaptionUrl(original, true, blank)).searchParams.get('sub_url'), 'https://example.test/original.vtt');
   assert.equal(providerCaptionUrl('https://youtube.com/embed/id', false, blank), 'https://youtube.com/embed/id');
   assert.equal(providerCaptionUrl('https://braflix.dev/embed/tv/279246/1/1', false, blank), 'https://braflix.dev/embed/tv/279246/1/1');
+});
+
+test('verified proxy adapter receives a stable Kurdish subtitle URL and clears it when disabled', () => {
+  const source = 'https://proxy.garageband.rocks/embed/movie/tt27613895?quality=1080';
+  const blank = 'https://www.cinamachat.com/player-captions-off.vtt';
+  const kurdish = 'https://www.cinamachat.com/api/subtitles/movie/manual-123/cinamachat.vtt';
+  const enabled = new URL(providerCaptionUrl(source, false, blank, undefined, kurdish));
+  assert.equal(enabled.searchParams.get('sub_url'), kurdish);
+  assert.equal(enabled.searchParams.get('sub_lang'), 'ckb');
+  assert.equal(enabled.searchParams.get('sub_label'), 'کوردی');
+
+  const disabled = new URL(providerCaptionUrl(source, false, blank, undefined, ''));
+  assert.equal(disabled.searchParams.get('sub_url'), blank);
+  assert.equal(disabled.searchParams.get('sub_lang'), 'en');
+  assert.equal(providerSupportsExternalSubtitles(source), true);
+  assert.equal(providerSupportsExternalSubtitles('https://braflix.dev/embed/tv/279246/1/1'), true);
+  assert.equal(providerSupportsExternalSubtitles('https://unverified.example/embed/movie/1'), false);
+
+  const braflixSource = 'https://braflix.dev/embed/tv/279246/1/1';
+  const braflix = new URL(providerCaptionUrl(braflixSource, false, blank, undefined, kurdish));
+  assert.equal(braflix.searchParams.get('sub_file'), kurdish);
+  assert.equal(braflix.searchParams.get('sub_label'), 'کوردی');
+  assert.equal(braflix.searchParams.get('sub'), 'ckb');
+  assert.equal(providerCaptionUrl(braflixSource, false, blank), braflixSource, 'no custom track leaves the documented embed URL unchanged');
 });
 
 test('native volume handles HLS, zero mute, recovery, clamping and iOS hardware ownership', () => {

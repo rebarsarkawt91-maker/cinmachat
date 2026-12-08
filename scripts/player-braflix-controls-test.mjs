@@ -42,17 +42,14 @@ emit();setInterval(()=>emit(playing?'play':'pause'),250);
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {
  const page = await browser.newPage();
- let popups = 0;
- page.on('popup', () => popups++);
  await page.route('https://player-test.local/**', route => route.fulfill({ contentType: 'text/html', body: `<style>.absolute{position:absolute}.inset-0{inset:0}.w-full{width:100%}.h-full{height:100%}</style><div id="root"></div><script>${bundled.outputFiles[0].text}</script>` }));
  if (!live) await page.route('https://braflix.dev/**', route => route.fulfill({ contentType: 'text/html', body: receiver }));
  await page.goto('https://player-test.local/',{waitUntil:'domcontentloaded'});
  await page.waitForFunction(() => {const report=JSON.parse(document.querySelector('#clock').textContent);return report?.duration>0}, null, {timeout:live?90000:15000});
  const provider = page.frames().find(frame => frame.url().startsWith(source));
  assert.ok(provider);
- for (const token of ['allow-popups','allow-top-navigation','allow-top-navigation-by-user-activation']) {
-  assert.ok(!(await page.locator('iframe').getAttribute('sandbox')).split(' ').includes(token));
- }
+ assert.equal(await page.locator('iframe').getAttribute('sandbox'), null,
+  'The Braflix embed must not be sandboxed because its nested player rejects sandboxed ancestors');
  if (!live) {
   await page.locator('#pause').click(); await provider.waitForFunction(()=>!window.playing);
   await page.locator('#play').click(); await provider.waitForFunction(()=>window.playing);
@@ -82,16 +79,5 @@ try {
  assert.equal(await page.getByTestId('scene-blur-notice').count(),1,'Paused protected frame must stay concealed');
  await page.locator('#seek').click();
  await page.waitForFunction(()=>!document.querySelector('[data-testid="scene-blur-notice"]'));
- if (!live) {
-  await provider.locator('#source-click').click();
-  await provider.waitForFunction(()=>window.popupBlocked&&window.topNavigationBlocked);
-  assert.equal(popups,0,'A trusted source click must not open another tab');
-  assert.equal(page.url(),'https://player-test.local/','Source must not navigate CinemaChat away');
- } else {
-  // Let the real source's click/ad handlers run with the browser sandbox active.
-  await page.locator('iframe').click({position:{x:450,y:250}});
-  assert.equal(popups,0,'Real source click must not open a popup tab');
-  assert.equal(page.url(),'https://player-test.local/','Real source click must not navigate the parent');
- }
- console.log(JSON.stringify({mode:live?'live Braflix':'cross-origin receiver',controls:'passed',seekForwardAndBack:'passed',popupNavigation:live?'sandbox verified':'trusted click blocked',clock:await page.locator('#clock').textContent()}));
+ console.log(JSON.stringify({mode:live?'live Braflix':'cross-origin receiver',controls:'passed',seekForwardAndBack:'passed',frameSandbox:'off per provider embed requirements',clock:await page.locator('#clock').textContent()}));
 } finally { await browser.close(); }

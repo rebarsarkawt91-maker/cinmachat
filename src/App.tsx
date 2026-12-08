@@ -104,7 +104,7 @@ import { ROOM_SUBTITLE_LANGUAGES, loadRoomSubtitleLanguage } from "./lib/roomSub
 import { api } from "./services/api";
 import { useI18n } from "./i18n";
 import { lazyWithRetry } from "./utils/lazyWithRetry";
-import { providerCommandMessage, providerSeekMessage, providerSeeksOnRelease, usesProviderTouchControls, readProviderPlaybackEvent, setNativePlayerMuted, setNativePlayerVolume, enterIOSVideoFullscreen, enterPlayerElementFullscreen } from "./utils/playerControls";
+import { providerCommandMessage, providerSeekMessage, providerSeeksOnRelease, providerSupportsExternalSubtitles, usesProviderTouchControls, readProviderPlaybackEvent, setNativePlayerMuted, setNativePlayerVolume, enterIOSVideoFullscreen, enterPlayerElementFullscreen } from "./utils/playerControls";
 import { ProviderSourceNotice } from "./components/Player/ProviderSourceNotice";
 import { PlayerInteractionLayer } from "./components/Player/PlayerInteractionLayer";
 import { AdminSceneBlurButton } from "./components/Player/AdminSceneBlurButton";
@@ -9706,6 +9706,30 @@ const handleWebkitEndFullscreen = () => {
     return mainMovieSubtitleCues.find((cue) => time >= cue.start && time <= cue.end)?.text || "";
   }, [mainMovieSubtitleCues, playerCurrentTime]);
 
+  // A cross-origin player cannot read a browser-created blob: URL. Give only
+  // verified provider adapters a stable, CORS-enabled subtitle URL instead.
+  const providerSubtitleUrl = useMemo(() => {
+    if (!selectedMovie?.id || !ccSettings.showSubtitle || ccSettings.showOriginal) return "";
+    const inlineText = String(importedMovieSubtitleText || selectedMovie.subtitleText || "").trim();
+    const origin = window.location.origin;
+    if (inlineText) {
+      return new URL(`/api/subtitles/movie/${encodeURIComponent(selectedMovie.id)}/cinamachat.vtt`, origin).href;
+    }
+    const candidate = [selectedMovie.kurdishSubtitleUrl, selectedMovie.subtitleUrl, selectedMovie.subtitleUrl2]
+      .map((value) => String(value || "").trim())
+      .find(Boolean);
+    if (!candidate) return "";
+    try {
+      const parsed = new URL(candidate, origin);
+      if (parsed.origin === origin) return parsed.href;
+      return new URL(`/api/subtitle/remote?format=vtt&url=${encodeURIComponent(parsed.href)}`, origin).href;
+    } catch {
+      return "";
+    }
+  }, [selectedMovie?.id, selectedMovie?.subtitleText, selectedMovie?.kurdishSubtitleUrl,
+    selectedMovie?.subtitleUrl, selectedMovie?.subtitleUrl2, importedMovieSubtitleText,
+    ccSettings.showSubtitle, ccSettings.showOriginal]);
+
   // Re-anchor the custom VTT cue lookup to the native media clock after stalls,
   // pauses and seeks. The existing clock remains authoritative for embeds.
   useEffect(() => {
@@ -16163,6 +16187,7 @@ const handleWebkitEndFullscreen = () => {
                               onPlaybackReady={handleProviderPlaybackReady}
                               disableExternalPresentation={sceneBlurProtectionEnabled}
                               hideNativeSubtitles={!ccSettings.showOriginal}
+                              subtitleUrl={providerSupportsExternalSubtitles(activeServerUrl) ? providerSubtitleUrl : ""}
                               playback={{ currentTime: playerCurrentTime, playing: isIframePlaying, muted: isIframeMuted,
                                 requestedPlaying: providerPlayingIntentRef.current?.source === activeServerUrl
                                   ? providerPlayingIntentRef.current.playing : undefined }}
@@ -16224,7 +16249,8 @@ const handleWebkitEndFullscreen = () => {
 
                       {isRoomModalActive && !isCatalogMoviePlayer && <RoomSubtitleOverlay cues={cinemaWindowSubtitleCues} original={originalCinemaWindowSubtitleCues}
                     time={subtitlePlaybackTime} language={cinemaWindowSubtitleLang} settings={ccSettings} font={ccFontSizeEntry} style={ccSubtitleStyle} />}
-                      {isCatalogMoviePlayer && ccSettings.showSubtitle && mainMovieActiveSubtitleText && (
+                      {isCatalogMoviePlayer && ccSettings.showSubtitle && mainMovieActiveSubtitleText &&
+                        !(providerSupportsExternalSubtitles(activeServerUrl) && providerSubtitleUrl) && (
                         <div
                           data-testid="main-movie-kurdish-subtitle"
                           className="pointer-events-none absolute inset-x-0 z-[55] flex justify-center px-4 sm:px-8"

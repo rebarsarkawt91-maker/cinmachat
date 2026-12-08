@@ -5619,8 +5619,15 @@ async function startServer() {
     res.sendFile(path.join(process.cwd(), 'public', 'player-captions-off.vtt'));
   });
 
-  // Use the 'cors' package for robust CORS handling
-  app.use(cors({
+  // Streaming providers fetch subtitle tracks from their own origins. Allow
+  // cross-origin reads only for public subtitle assets; never include cookies
+  // or widen the CORS policy for the rest of the API.
+  const isPublicSubtitleAsset = (req: express.Request) =>
+    req.path === '/api/subtitle/remote' ||
+    /^\/api\/subtitles\/(?:file\/[^/]+|movie\/[A-Za-z0-9][A-Za-z0-9._-]{0,120}\/(?:cinamachat\.vtt|kurdish-[a-f0-9]{16}\.vtt))$/i.test(req.path);
+
+  // Use the 'cors' package for robust CORS handling on normal API routes.
+  const standardCors = cors({
     origin: (origin, callback) => {
       // Allow requests with no origin (like mobile apps or curl requests)
       // or if the origin is explicitly allowed or if '*' is allowed.
@@ -5638,7 +5645,17 @@ async function startServer() {
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'X-Admin-Username', 'X-Device-Id'], // Added X-Admin-Username, X-Device-Id
-  }));
+  });
+  app.use((req, res, next) => {
+    if (isPublicSubtitleAsset(req) && ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type');
+      if (req.method === 'OPTIONS') return res.sendStatus(204);
+      return next();
+    }
+    return standardCors(req, res, next);
+  });
   // --- END CORS CONFIGURATION ---
 
   // Keep Firebase Auth OAuth helper routes out of the SPA fallback so a
@@ -14407,11 +14424,17 @@ async function startServer() {
       if (bytes.length > SUBTITLE_DOWNLOAD_MAX_BYTES) return res.status(413).json({ error: 'Subtitle file is too large' });
       const text = bytes.toString('utf8').replace(/^\uFEFF/, '');
       if (!text.trim()) return res.status(422).json({ error: 'Subtitle file is empty' });
+      if (!looksLikeSubtitleText(text)) return res.status(422).json({ error: 'Remote content is not a subtitle file' });
 
-      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Access-Control-Allow-Origin', '*');
+      const asVtt = String(req.query.format || '').toLowerCase() === 'vtt';
+      const normalized = normalizeSubtitleText(text);
+      if (asVtt && !normalized) return res.status(422).json({ error: 'Subtitle file has no valid cues' });
+      const output = asVtt
+        ? `WEBVTT\n\n${normalized.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')}`
+        : text;
+      res.setHeader('Content-Type', asVtt ? 'text/vtt; charset=utf-8' : 'text/plain; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
-      return res.send(text);
+      return res.send(output);
     } catch (error: any) {
       return res.status(400).json({ error: error?.message || 'Invalid subtitle URL' });
     }
@@ -15902,6 +15925,19 @@ async function startServer() {
   app.get('/api/subtitles/movie/:movieId/:name', async (req, res) => {
     const movieId = String(req.params.movieId || '');
     const fileName = safeSubtitleFileName(req.params.name);
+    if (MOVIE_ID_PATTERN.test(movieId) && fileName === 'cinamachat.vtt') {
+      const movie = mergeCatalogWithFirestore(moviesCache, db.deletedIds).find((item: any) => item.id === movieId);
+      const source = String(movie?.subtitleText || '').trim();
+      if (!source || !looksLikeSubtitleText(source)) return res.status(404).json({ error: 'Subtitle file not found' });
+      if (Buffer.byteLength(source, 'utf8') > 4 * 1024 * 1024) {
+        return res.status(413).json({ error: 'Subtitle file is too large' });
+      }
+      const normalized = normalizeSubtitleText(source);
+      if (!normalized) return res.status(422).json({ error: 'Subtitle file has no valid cues' });
+      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(`WEBVTT\n\n${normalized.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')}`);
+    }
     if (!MOVIE_ID_PATTERN.test(movieId) || !fileName || !/^kurdish-[a-f0-9]{16}\.vtt$/i.test(fileName)) {
       return res.status(400).json({ error: 'Invalid subtitle path' });
     }
