@@ -43,7 +43,7 @@ for (const engine of [chromium, webkit]) {
    return route.fulfill({ contentType: 'text/html', body: `<meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${js}</script>` });
   });
   const providerDocument = `
-   <body style="margin:0;background:black;color:white"><div id="caption"></div><button id="native-start" style="position:absolute;left:80px;top:220px;width:220px;height:64px">Continue to native player</button><button id="popup-ad" style="position:absolute;left:80px;top:300px">Open ad</button><a id="top-ad" href="https://outside.test/ad" target="_top" style="position:absolute;left:80px;top:340px">Top ad</a><script>
+   <body style="margin:0;background:black;color:white"><div id="caption"></div><button id="native-start" style="position:absolute;left:80px;top:220px;width:220px;height:64px">Continue to native player</button><script>
    const params=new URLSearchParams(location.search);
    window.current=Number(params.get('startAt')||5);window.playing=params.get('autoplay')!=='0';window.muted=false;window.providerReady=false;window.nativeActivations=0;window.sourceTouches=0;window.receivedCommands=[];
    function emit(){parent.postMessage({type:'PLAYER_EVENT',data:{player_progress:current,player_duration:providerReady?600:0,player_status:playing?'playing':'paused'}},'*')}
@@ -57,7 +57,6 @@ for (const engine of [chromium, webkit]) {
    // A real pointer activation stands in for the provider's native Continue
    // gate. No CAPTCHA is automated or bypassed by this isolated fixture.
    document.querySelector('#native-start').addEventListener('click',event=>{if(!event.isTrusted)return;nativeActivations++;providerReady=true;event.currentTarget.hidden=true;emit()});
-   document.querySelector('#popup-ad').addEventListener('click',event=>{if(event.isTrusted)window.open('https://outside.test/popup','_blank')});
    parent.postMessage({type:'PLAYER_TITLE',title:'Fixture'},'*');emit();
    setInterval(()=>{if(playing&&providerReady)current++;if(providerReady)emit()},1000);
    </script>`;
@@ -69,6 +68,8 @@ for (const engine of [chromium, webkit]) {
   const waitForProviderQuery = (key, value) => provider().waitForFunction(({ key, value }) =>
    new URL(location.href).searchParams.get(key) === value, { key, value });
   await page.waitForFunction(() => !!document.querySelector('#streaming-player')?.contentWindow);
+  assert.equal(await page.locator('#streaming-player').getAttribute('sandbox'), null,
+   'Proxy provider must not be sandboxed because it refuses sandboxed embeds');
   await provider().waitForFunction(() => window.captionsReady);
   assert.equal(await page.getByTestId('player-interaction-layer').count(),0,'Known interactive source must not be covered by the parent glass');
   assert.equal(await page.locator('#ready').innerText(),'waiting','Title and duration-zero reports must leave the provider waiting');
@@ -79,10 +80,6 @@ for (const engine of [chromium, webkit]) {
   await provider().waitForFunction(() => window.providerReady && window.receivedCommands.includes('play'));
   assert.equal(await provider().evaluate(()=>nativeActivations),1,'Native gate must receive a real trusted click');
   assert.ok(await provider().evaluate(()=>sourceTouches)>0,'Known provider must receive direct pointer input');
-  await provider().locator('#popup-ad').tap();
-  await provider().locator('#top-ad').tap();
-  assert.equal(browser.contexts()[0].pages().length,1,'Provider ads must not open another tab or window');
-  assert.equal(page.url(),'https://app.test/','Provider ads must not navigate the main page');
   assert.equal(await provider().locator('#caption').innerText(), '', 'English off must not show a caption');
   for (const [id, property, expected] of [['pause','playing',false],['play','playing',true],['mute','muted',true],['unmute','muted',false],['seek','current',30]]) {
    await page.locator('#'+id).tap();

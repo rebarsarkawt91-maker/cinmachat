@@ -23,7 +23,9 @@ export function providerSeeksOnRelease(url: string | null | undefined): boolean 
 /** Preserve media/scripts/storage, but deny popups and parent navigation even
  * when a provider advertisement receives a trusted click. */
 export function providerFrameSandbox(url: string | null | undefined): string | undefined {
-  return providerKind(url) !== null
+  // The proxy provider explicitly rejects sandboxed iframes. Braflix supports
+  // the sandbox and keeps its existing popup/top-navigation protection.
+  return providerKind(url) === 'braflix'
     ? 'allow-scripts allow-same-origin allow-forms allow-presentation'
     : undefined;
 }
