@@ -11,7 +11,7 @@ test('provider touch pass-through is restricted to the known HTTPS embed host', 
   }
 });
 
-test('Braflix uses its PLAYER_COMMAND seek/playback contract', () => {
+test('known embeds use their provider-specific object seek/playback contract', () => {
   const source = 'https://braflix.dev/embed/tv/279246/1/1';
   // Pass the wire payload straight to the receiver: Braflix does not JSON.parse.
   assert.deepEqual(providerSeekMessage(source, 123.75), {
@@ -33,8 +33,12 @@ test('Braflix uses its PLAYER_COMMAND seek/playback contract', () => {
     type: 'PLAYER_COMMAND', command: 'volume', value: 65,
   });
   const proxy = 'https://proxy.garageband.rocks/embed/tv/tt39325975/1/1';
-  assert.equal(typeof providerSeekMessage(proxy, 30), 'string');
-  assert.equal(typeof providerCommandMessage(proxy, 'playVideo'), 'string');
+  assert.deepEqual(providerSeekMessage(proxy, 30), { player: true, action: 'seek30' });
+  assert.deepEqual(providerCommandMessage(proxy, 'playVideo'), { player: true, action: 'play' });
+  assert.deepEqual(providerCommandMessage(proxy, 'pauseVideo'), { player: true, action: 'pause' });
+  assert.deepEqual(providerCommandMessage(proxy, 'unMute'), { player: true, action: 'unmute' });
+  assert.deepEqual(providerCommandMessage(proxy, 'setPlaybackRate', 1.5), { player: true, action: 'rate', value: 1.5 });
+  assert.equal(providerCommandMessage(proxy, 'volume', 60), null, 'VidSrc has no documented volume-level command');
   assert.equal(providerSeeksOnRelease(source), true);
   assert.equal(providerSeeksOnRelease(proxy), false);
 });
@@ -69,6 +73,9 @@ test('provider TV events parse object and JSON clocks with explicit playback sta
   for (const [status, expected] of [['buffering', 'buffering'], ['waiting', 'buffering'], ['ended', 'ended']] as const) {
     assert.equal(readProviderPlaybackEvent({ ...episode, data: { ...episode.data, player_status: status } })?.status, expected);
   }
+  assert.equal(readProviderPlaybackEvent({ type: 'PLAYER_EVENT', data: {
+    player_progress: 900, player_duration: 900, player_status: 'completed',
+  } })?.status, 'ended', 'VidSrc uses completed when the media finishes');
 });
 
 test('provider clocks reject missing, coerced-empty, non-finite and negative values', () => {

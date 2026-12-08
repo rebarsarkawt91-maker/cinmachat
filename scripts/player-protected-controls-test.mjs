@@ -8,13 +8,13 @@ const entry = `import React,{useState,useEffect,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
 import Player from './src/components/Player/ImmersiveShieldedPlayer';
 import {PlayerInteractionLayer} from './src/components/Player/PlayerInteractionLayer';
-import {providerAction,readProviderPlaybackEvent} from './src/utils/playerControls';
+import {providerCommandMessage,readProviderPlaybackEvent} from './src/utils/playerControls';
 function Fixture(){
  const source=new URLSearchParams(location.search).has('other')?'https://other-provider.test/embed/fixture':'https://proxy.garageband.rocks/embed/movie/tt27613895';
  const [off,setOff]=useState(true),[playing,setPlaying]=useState(true),[muted,setMuted]=useState(false),[requestedPlaying,setRequested]=useState(undefined),[ready,setReady]=useState(false),[currentTime,setCurrentTime]=useState(5);
  const onReady=useCallback(value=>{setReady(value);if(!value)setPlaying(false)},[]);
  useEffect(()=>{const receive=e=>{const frame=document.querySelector('#streaming-player');if(e.source!==frame?.contentWindow||e.origin!==new URL(frame.src).origin)return;const report=readProviderPlaybackEvent(e.data);if(!report)return;setCurrentTime(report.currentTime);const s=report.status;if(s==='playing'||s==='paused'){const next=s==='playing';setPlaying(next);setRequested(previous=>previous===next?undefined:previous)}};addEventListener('message',receive);return()=>removeEventListener('message',receive)},[]);
- const send=command=>document.querySelector('#streaming-player').contentWindow.postMessage(JSON.stringify({player:true,action:providerAction(command)}),new URL(source).origin);
+ const send=command=>document.querySelector('#streaming-player').contentWindow.postMessage(providerCommandMessage(source,command),new URL(source).origin);
  return <div className="relative h-screen w-full"><Player url={source} iframeId="streaming-player" hideNativeSubtitles={off} onPlaybackReady={onReady} playback={{currentTime,playing,muted,requestedPlaying}}/>
  <PlayerInteractionLayer url={source}/>
  <output id="ready" style={{position:'absolute',top:0,zIndex:60,pointerEvents:'none'}}>{ready?'ready':'waiting'}</output>

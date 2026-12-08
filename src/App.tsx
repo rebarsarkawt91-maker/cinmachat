@@ -104,7 +104,7 @@ import { ROOM_SUBTITLE_LANGUAGES, loadRoomSubtitleLanguage } from "./lib/roomSub
 import { api } from "./services/api";
 import { useI18n } from "./i18n";
 import { lazyWithRetry } from "./utils/lazyWithRetry";
-import { providerAction, providerCommandMessage, providerSeekMessage, providerSeeksOnRelease, usesProviderTouchControls, readProviderPlaybackEvent, setNativePlayerMuted, setNativePlayerVolume, enterIOSVideoFullscreen, enterPlayerElementFullscreen } from "./utils/playerControls";
+import { providerCommandMessage, providerSeekMessage, providerSeeksOnRelease, usesProviderTouchControls, readProviderPlaybackEvent, setNativePlayerMuted, setNativePlayerVolume, enterIOSVideoFullscreen, enterPlayerElementFullscreen } from "./utils/playerControls";
 import { ProviderSourceNotice } from "./components/Player/ProviderSourceNotice";
 import { PlayerInteractionLayer } from "./components/Player/PlayerInteractionLayer";
 import { AdminSceneBlurButton } from "./components/Player/AdminSceneBlurButton";
@@ -8500,27 +8500,11 @@ const handleWebkitEndFullscreen = () => {
   };
 
   const broadcastSeekToFrame = (frame: HTMLIFrameElement, targetTime: number) => {
-    const wholeSecond = Math.max(0, Math.floor(targetTime));
     const providerSeek = providerSeekMessage(frame.src, targetTime);
     if (providerSeek) {
       frame.contentWindow?.postMessage(providerSeek, new URL(frame.src).origin);
       return;
     }
-    const payloads = [
-      // VidSrc-compatible command used by proxy.garageband.rocks and relayed
-      // through each of its nested iframe layers.
-      JSON.stringify({ player: true, action: `seek${wholeSecond}` }),
-      // Object-form message variants used by proxy embeds and custom player hosts.
-      JSON.stringify({ type: "seekTo", time: targetTime, seconds: targetTime, value: targetTime }),
-      JSON.stringify({ type: "seek", time: targetTime, seconds: targetTime }),
-      JSON.stringify({ action: "seek", time: targetTime, seconds: targetTime }),
-      JSON.stringify({ event: "command", func: "seekTo", args: [targetTime, true], time: targetTime }),
-      // stringified method calls used by iframe-based player wrappers
-      JSON.stringify({ method: "setCurrentTime", value: targetTime, currentTime: targetTime }),
-      JSON.stringify({ method: "seekTo", value: targetTime, currentTime: targetTime, seconds: targetTime }),
-      JSON.stringify({ type: "setCurrentTime", currentTime: targetTime, value: targetTime }),
-      JSON.stringify({ event: "command", func: "seekTo", args: [targetTime, true], time: targetTime, currentTime: targetTime }),
-    ];
     // Same-origin frames: also write the raw currentTime directly to any nested
     // <video> so MSE/hls players that swallow a postMessage still move.
     try {
@@ -8540,11 +8524,8 @@ const handleWebkitEndFullscreen = () => {
     } catch {
       /* cross-origin — fall through to postMessage */
     }
-    try {
-      payloads.forEach((payload) => frame.contentWindow?.postMessage(payload, "*"));
-    } catch {
-      /* ignore */
-    }
+    // Unknown cross-origin players cannot be controlled safely through DOM
+    // access. Supported providers were handled above with their exact adapter.
   };
 
   // Re-assert a seek into every iframe a few times after the initial broadcast.
@@ -8675,31 +8656,15 @@ const handleWebkitEndFullscreen = () => {
     return el.querySelector("iframe");
   };
 
-  // Best-effort transport control for third-party embeds. Sends the YouTube iframe
-  // API command format (accepted by many providers) so play/pause/mute/captions stay
-  // in sync across diverse streaming servers. Unknown origins use "*".
+  // Use a tested provider adapter only. Cross-origin embeds cannot be controlled
+  // through DOM access, and guessing message formats with a wildcard is unsafe.
   const postVideoCommand = (id: string, func: string) => {
     const frame = document.getElementById(id) as HTMLIFrameElement | null;
     if (!frame?.contentWindow) return;
     const providerCommand = providerCommandMessage(frame.src, func);
     if (providerCommand) {
       frame.contentWindow.postMessage(providerCommand, new URL(frame.src).origin);
-      return;
     }
-    const action = providerAction(func);
-    const commands = [
-      { event: "command", func, args: [] },
-      // VidSrc/proxy.garageband transport (the same provider that emits the
-      // PLAYER_EVENT clock consumed above).
-      { player: true, action },
-      // Common custom-embed transports.
-      { type: action, action },
-      { method: action },
-    ];
-    commands.forEach((command) => {
-      frame.contentWindow?.postMessage(JSON.stringify(command), "*");
-      frame.contentWindow?.postMessage(command, "*");
-    });
   };
 
   const toggleIframePlay = () => {
@@ -9433,15 +9398,13 @@ const handleWebkitEndFullscreen = () => {
         "https://www.youtube.com",
       );
     }
-    // 3. Other embeds: best-effort (many providers ignore this command).
+    // 3. Supported external providers use their own documented command shape.
     const frame = document.getElementById(
       "streaming-player",
     ) as HTMLIFrameElement | null;
-    if (frame?.contentWindow) {
-      frame.contentWindow.postMessage(
-        JSON.stringify({ event: "command", func: "setPlaybackRate", args: [rate] }),
-        "*",
-      );
+    const providerRate = frame && providerCommandMessage(frame.src, "setPlaybackRate", rate);
+    if (frame?.contentWindow && providerRate) {
+      frame.contentWindow.postMessage(providerRate, new URL(frame.src).origin);
     }
     // 4. Any native <video> mounted inside the modal player. Covers the Plyr
     //    media element and the YouTube direct-stream fallback <video>.
@@ -11778,7 +11741,17 @@ const handleWebkitEndFullscreen = () => {
       applyTrackModes(video);
       return { video, onAddTrack };
     });
-    root?.querySelectorAll<HTMLIFrameElement>("iframe").forEach((frame) => {
+    // The YouTube IFrame API is the only external caption transport used here.
+    // Do not broadcast YouTube-shaped commands to unrelated embed origins.
+    const youtubeFrame = document.getElementById("room-player") as HTMLIFrameElement | null;
+    const youtubeOrigin = youtubeFrame ? (() => {
+      try {
+        const origin = new URL(youtubeFrame.src).origin;
+        return origin === "https://www.youtube.com" || origin === "https://www.youtube-nocookie.com"
+          ? origin : null;
+      } catch { return null; }
+    })() : null;
+    if (youtubeFrame?.contentWindow && youtubeOrigin) {
       const commands = ccSettings.showOriginal
         ? [{ event: "command", func: "setOption", args: ["captions", "track", { languageCode: "en" }] }]
         : [
@@ -11786,9 +11759,9 @@ const handleWebkitEndFullscreen = () => {
             { event: "command", func: "unloadModule", args: ["captions"] },
           ];
       commands.forEach((command) => {
-        try { frame.contentWindow?.postMessage(JSON.stringify(command), "*"); } catch { /* Cross-origin providers may ignore it. */ }
+        try { youtubeFrame.contentWindow?.postMessage(JSON.stringify(command), youtubeOrigin); } catch { /* Frame may have navigated. */ }
       });
-    });
+    }
     return () => trackListeners.forEach(({ video, onAddTrack }) => {
       video.textTracks.removeEventListener("addtrack", onAddTrack);
     });

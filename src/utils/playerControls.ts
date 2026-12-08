@@ -34,16 +34,11 @@ export function providerAction(command: string): string {
   return ({ playVideo: 'play', pauseVideo: 'pause', unMute: 'unmute' } as Record<string, string>)[command] || command;
 }
 
-// Braflix reads event.data.type without JSON.parse. Preserve the object on the
-// wire; the proxy's legacy receiver instead expects a JSON string.
-export type ProviderMessage = string | {
-  type: 'PLAYER_COMMAND';
-  command: string;
-  value?: number;
-};
+export type ProviderMessage =
+  | { player: true; action: string; value?: number }
+  | { type: 'PLAYER_COMMAND'; command: string; value?: number };
 
-/** Provider-specific seek transport. Braflix uses PLAYER_COMMAND; the proxy
- * relay uses the legacy VidSrc-style `player/action` message. */
+/** Provider-specific seek transport. */
 export function providerSeekMessage(url: string | null | undefined, seconds: number): ProviderMessage | null {
   const kind = providerKind(url);
   if (!kind) return null;
@@ -51,7 +46,7 @@ export function providerSeekMessage(url: string | null | undefined, seconds: num
   if (kind === 'braflix') {
     return { type: 'PLAYER_COMMAND', command: 'seek', value: target };
   }
-  return JSON.stringify({ player: true, action: `seek${Math.floor(target)}` });
+  return { player: true, action: `seek${Math.floor(target)}` };
 }
 
 /** Provider-specific play/pause/mute transport used after a caption reload and
@@ -59,12 +54,14 @@ export function providerSeekMessage(url: string | null | undefined, seconds: num
 export function providerCommandMessage(url: string | null | undefined, command: string, value?: number): ProviderMessage | null {
   const kind = providerKind(url);
   if (!kind) return null;
-  const action = providerAction(command);
+  const action = kind === 'proxy' && command === 'setPlaybackRate' ? 'rate' : providerAction(command);
+  if (kind === 'braflix' && command === 'setPlaybackRate') return null;
   if (kind === 'braflix') {
     return { type: 'PLAYER_COMMAND', command: action,
       ...(typeof value === 'number' && Number.isFinite(value) ? { value } : {}) };
   }
-  return JSON.stringify({ player: true, action });
+  if (action === 'volume') return null;
+  return { player: true, action, ...(action === 'rate' && typeof value === 'number' && Number.isFinite(value) ? { value } : {}) };
 }
 
 export interface ProviderPlaybackEvent {
@@ -101,7 +98,7 @@ export function readProviderPlaybackEvent(payload: unknown): ProviderPlaybackEve
   const status: ProviderPlaybackEvent['status'] =
     rawStatus === 'playing' || rawStatus === 'play' ? 'playing' :
       rawStatus === 'paused' || rawStatus === 'pause' ? 'paused' :
-        rawStatus === 'ended' ? 'ended' :
+        rawStatus === 'ended' || rawStatus === 'completed' ? 'ended' :
           rawStatus === 'buffering' || rawStatus === 'buffer' || rawStatus === 'waiting' ? 'buffering' : null;
   return { currentTime, duration, status };
 }
